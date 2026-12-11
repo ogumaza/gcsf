@@ -119,8 +119,10 @@ std::optional<Timing> MeasureJAudioSound(Player& player, const GameProfile& prof
 std::vector<Sound> MusyXSongs(const disc::GameFiles& game, const GameProfile& profile);
 
 // The sounds of a game for driver/musyx.c: those of its catalogue (GatherMusyX), in order. A sound's ID is its number
-// there. A song that the profile's `musyx_streamed_songs` lists is a stream too.
-std::vector<Sound> CatalogueSounds(const disc::GameFiles& game, const GameProfile& profile);
+// there. A song that the profile's `musyx_streamed_songs` lists is a stream too. The catalogue's warnings go to the end
+// of `warnings`.
+std::vector<Sound> CatalogueSounds(const disc::GameFiles& game, const GameProfile& profile,
+                                   std::vector<std::string>& warnings);
 
 // The sound files of a game for driver/musyx.c: the catalogue, and the files of its groups and songs. With `sounds`,
 // the numbers of the sounds that the library plays, a file set or a song that none of them uses (FilesInUse) holds

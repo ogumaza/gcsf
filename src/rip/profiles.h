@@ -44,6 +44,7 @@ extern const GameProfile kRebelStrikeUsa;
 extern const GameProfile kPokemonChannelUsa;
 extern const GameProfile kPuzzleCollectionJpn;
 extern const GameProfile kNdDemoDisc;
+extern const GameProfile kGeistUsa;
 
 // MusyX, with a driver for the game (profiles_musyx_game_drivers.cpp)
 extern const GameProfile kMarioGolfUsa;

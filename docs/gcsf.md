@@ -481,6 +481,20 @@ driver contains two more words after the other ones: the addresses of sndSetSamp
 aramSyncTransferQueue. At start-up, Pokémon Channel fades the master volume to 100 and the volume of every group to 127
 over 100 ms. The driver sets both at once.
 
+`driver/musyx_studios.c` is the driver of Geist. It builds `driver/musyx.c` with the addition of
+`driver/musyx_upload.c` and one more. Geist plays its songs on studio 1 and its effects on studio 2. After sndInit, the
+driver activates studios 1 and 2 through sndActivateStudioEx, as standard studios that aren't masters. It feeds each
+into studio 0 through sndAddStudioInput, with the input in the game's memory. The first byte of an input is its volume.
+The driver then calls the function of the game's set-up that the profile names. In Geist, that function sets up the aux
+effects of studios 1 and 2. The calls of sndVolume that the profile lists follow, in place of the call
+sndVolume(127, 0, 0xFF). Once the output mode is set, the driver gives each input the volume of the game's default
+options. It does this as the options code of the game does: it removes the input through sndRemoveStudioInput, writes
+the volume into the first byte of the input and adds the input again. The catalogue entry of a sound gives its studio.
+The parameter block of the driver contains 17 more words after those of `driver/musyx_upload.c`: the addresses of
+sndActivateStudioEx, sndAddStudioInput and sndRemoveStudioInput, the addresses of the inputs of studios 1 and 2, the
+volumes of the options for them, the number of calls of sndVolume, and three calls of three words each: the volume, the
+time and the group.
+
 The parameter block of every driver is at **0x81700010**. Its words are big-endian:
 
 ```
@@ -624,11 +638,11 @@ The status address in the descriptor points at the status word (0x81700018). A p
 
 ### MusyX catalogue
 
-A rip for `driver/musyx.c`, `driver/musyx_upload.c` or `driver/musyx_song_controls.c` contains the game's MusyX files in
-the library, as `FILE` chunks in `MusyX/`. A set of four files contains one or more groups. The name of each file is the
-number of the set: `MusyX/0.proj` (the project), `MusyX/0.pool`, `MusyX/0.sdir` (the sample directory) and
-`MusyX/0.samp` (the samples). The file of a song is `MusyX/<number>.sng`. The catalogue, `MusyX/sounds.bin`, lists the
-sounds. Its values are big-endian:
+A rip for `driver/musyx.c`, `driver/musyx_upload.c`, `driver/musyx_song_controls.c` or `driver/musyx_studios.c` contains
+the game's MusyX files in the library, as `FILE` chunks in `MusyX/`. A set of four files contains one or more groups.
+The name of each file is the number of the set: `MusyX/0.proj` (the project), `MusyX/0.pool`, `MusyX/0.sdir` (the sample
+directory) and `MusyX/0.samp` (the samples). The file of a song is `MusyX/<number>.sng`. The catalogue,
+`MusyX/sounds.bin`, lists the sounds. Its values are big-endian:
 
 ```
 0x00  u32  magic "GCMX"
@@ -721,8 +735,8 @@ disc versions 0 and 1), the Pokémon Colosseum Bonus Disc (USA), Metroid Prime (
 Echoes (USA), Paper Mario: The Thousand-Year Door (USA), Tales of Symphonia (USA), Star Fox Adventures (USA, disc
 version 1), Star Wars Rogue Squadron II: Rogue Leader (USA), Star Wars Rogue Squadron III: Rebel Strike (USA), Pokémon
 Colosseum (USA), Resident Evil (USA, first disc), Resident Evil Zero (USA), Pokémon Channel (USA), Mario Party 4 (USA,
-both disc versions, Europe and Japan), Nintendo Puzzle Collection (Japan) and the NDDEMO tech demo. The profile of the
-Bonus Disc matches the program in a TGC on the disc (see below).
+both disc versions, Europe and Japan), Nintendo Puzzle Collection (Japan), the NDDEMO tech demo and Geist (USA). The
+profile of the Bonus Disc matches the program in a TGC on the disc (see below).
 
 The `.gcsflib` contains:
 
@@ -747,9 +761,9 @@ The `.gcsflib` contains:
   (`dvd/sound/Wave/*.wd`), as `FILE` chunks. For Animal Crossing, Doubutsu no Mori+ and Doubutsu no Mori e+, the disc
   header and the sound data of the game (`audiorom.img`), as `FILE` chunks. For the Pokémon Colosseum Bonus Disc, the
   disc header of the program in the TGC and the scripts and samples of the effects (`pm6fgm.sem` and `pm6fgm.ssm`), as
-  `FILE` chunks. For a game for `driver/musyx.c`, `driver/musyx_upload.c` or `driver/musyx_song_controls.c`, such as
-  Metroid Prime, the disc header, the catalogue of the game's sounds, and the MusyX files of their groups and songs (see
-  "MusyX catalogue");
+  `FILE` chunks. For a game for `driver/musyx.c`, `driver/musyx_upload.c`, `driver/musyx_song_controls.c` or
+  `driver/musyx_studios.c`, such as Metroid Prime, the disc header, the catalogue of the game's sounds, and the MusyX
+  files of their groups and songs (see "MusyX catalogue");
 - a process descriptor.
 
 The wave archives are every one that the wave systems of the start-up archive name, unless the game loads its wave
@@ -1636,6 +1650,32 @@ tempo. A rip plays them at the speed of the demo. The disc library accepts only 
 allows long names. The `bi2.bin` of the demo doesn't. A rip patches the library to accept the long names of the driver.
 The demo has no DVDReadAsyncPrio. The driver reads the disc through DVDReadPrio instead.
 
+Geist (USA) plays its sound through n-Space's sound engine over MusyX 2.0. `Fear.mmf` contains the MusyX pool, project
+and sample directory, with tables that name the effects, the groups and the songs (see ntdlib's
+`include/ntdlib/musyx/mmf.h`). `Fear.samp` contains the samples. The sample file is larger than main memory, and the
+driver hands the samples to MusyX through the upload callback, as for Pokémon Channel. A song is a file
+`Songs/<name>.song`. Its MusyX song ID is the index of its name in the table of songs of `Fear.mmf` (0x80171250). The
+table names 33 songs. `NOTHING` and `action_piece1` have the same file, group and MIDI set-up. The ripper lists them as
+one song, `NOTHING`. It makes no sound, and the ripper skips it. The other 31 songs are ripped: first the songs that
+the level scripts queue, then the others, each in the order of the table. `--bgm` selects them. The disc contains eight more song files that the table doesn't name: `default`, `default2`,
+`fade`, `moto`, `new setup 1`, `new setup 2`, `poptest` and `voice`. The game has no ID for them, and the ID selects the
+MIDI set-up of a song. A rip leaves them out. The game plays a song through sndSeqPlayEx on studio 1 (0x80171768). Its
+song queue then sets the volume of the song (sndSeqVolume at 0x80171790). The level scripts (`<level>/<level>.OLC`)
+queue the songs with a volume. A rip plays a song at the volume that most of the calls give it. Of volumes that tie, the
+call of the earliest level wins, in the order of the table of levels at 0x803A466C. A song that no script queues takes
+the volume that most calls of the game give. `ReadGeist` in ntdlib's `src/musyx/catalogue_geist.cpp` reads the calls.
+Ten calls in the scripts of 01B_X, 04A_X_summit and 04C_X queue a song that the reader can't follow. It leaves them out.
+The effects follow the songs, in the order of their IDs, and the table of effects of `Fear.mmf` names them, for example
+`Can_Rolling`. The game starts an effect through sndFXStartEx on studio 2 (0x80175714), with the volume and the pan of
+its record in `Fear.m3d`. An effect with a send to the reverb in that record gets the send through MIDI controller 91.
+The set-up of the game (0x801719BC) activates studios 1 and 2 and feeds them into studio 0. The options of the game set
+the inputs: 64 for the music and 85 for the effects by default. The function 0x801740EC puts the MusyX high-quality
+reverb on aux A of studio 1, and a reverb of the game on aux A of studio 2. The driver makes the same calls (see
+"Driver"). A rip plays no room: a level can change the reverb of studio 2 through a preset of the game, and the rips
+keep the default preset. The game streams the music of its menu (`Audio/*.adp`) and of its cutscenes
+(`<level>/<level>.SDF_GC`). The rips leave the streams out. The files `<level>/CubeSPD.SPD` and `.SPT` contain samples
+that no code of the game names. The rips leave them out too.
+
 ### Chord effects
 
 Donkey Kong Jungle Beat plays many of its instrument effects (`JA_SE_IST_*`) in the chords of the music. The sequence of
@@ -1860,11 +1900,11 @@ ended. The other rules for MusyX songs still apply. Some macros of Rebel Strike 
 Most of them make a random choice or test a variable first. The ripper finds no loop in them. 19 effects of the game
 play to the 600-second limit that way. The effects of Pokémon Channel, its music included, follow the same rules. So do
 the effects of Tales of Symphonia, Star Fox Adventures, Rogue Leader, Pokémon Colosseum, Resident Evil Zero, Mario Party
-4, Mario Golf: Toadstool Tour, Mario Power Tennis, Nintendo Puzzle Collection and the NDDEMO tech demo, and the effects
-that WarioWare, Inc.: Mega Party Game$! starts through sndFXStartEx. The effects of WarioWare that are songs follow the
-rules for its songs. Two effects of Tales of Symphonia play to the limit too. In one, the macro waits a random time
-before it jumps back. In the other, the macro waits 100 minutes before it holds. Three effects of Rogue Leader reach the
-limit as well. Their macro tests a variable, plays a sample and jumps back through GOTO.
+4, Mario Golf: Toadstool Tour, Mario Power Tennis, Nintendo Puzzle Collection, the NDDEMO tech demo and Geist, and the
+effects that WarioWare, Inc.: Mega Party Game$! starts through sndFXStartEx. The effects of WarioWare that are songs
+follow the rules for its songs. Two effects of Tales of Symphonia play to the limit too. In one, the macro waits a
+random time before it jumps back. In the other, the macro waits 100 minutes before it holds. Three effects of Rogue
+Leader reach the limit as well. Their macro tests a variable, plays a sample and jumps back through GOTO.
 
 The ripper lists and skips the sounds that never make a sound. It also skips a sound that stops the emulated machine
 with an error before the sound makes a sound. The message of the ripper then names the error. The effect se2-0239 of

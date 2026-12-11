@@ -34,12 +34,13 @@ namespace
 
 // The sounds of a game without a start-up archive, from its code or its files (see ListGameSounds). A game with a
 // start-up archive gets none here. Throws xsflib::FormatError if main.dol, a table or a file that lists the sounds
-// can't be read.
-std::vector<Sound> SoundsFromCodeOrFiles(const disc::GameFiles& game, const GameProfile& profile)
+// can't be read. The warnings of a MusyX catalogue go to the end of `warnings`.
+std::vector<Sound> SoundsFromCodeOrFiles(const disc::GameFiles& game, const GameProfile& profile,
+                                         std::vector<std::string>& warnings)
 {
     if (UsesMusyXCatalogue(profile))
     {
-        return CatalogueSounds(game, profile);
+        return CatalogueSounds(game, profile, warnings);
     }
 
     if (profile.driver == Driver::kMarioParty)
@@ -366,7 +367,7 @@ std::optional<GameSounds> ListGameSounds(const disc::GameFiles& game, const Game
     {
         try
         {
-            listed.sounds = SoundsFromCodeOrFiles(game, profile);
+            listed.sounds = SoundsFromCodeOrFiles(game, profile, listed.warnings);
         }
         catch (const xsflib::FormatError& e)
         {

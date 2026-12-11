@@ -47,9 +47,18 @@
  * handler sets each controller through sndSeqCntrl, as the game's code does. That driver's parameter block holds four
  * more words. The code that only that driver runs stays under MUSYX_SONG_CONTROLS.
  *
- * Build with `driver/build.py musyx`, `driver/build.py musyx_upload` and `driver/build.py musyx_song_controls`
- * (clang). The results are committed as src/rip/driver_musyx_blob.h, src/rip/driver_musyx_upload_blob.h and
- * src/rip/driver_musyx_song_controls_blob.h. Building GCSF itself requires no PowerPC toolchain.
+ * driver/musyx_studios.c builds this file with MUSYX_UPLOAD and MUSYX_STUDIOS defined. That driver is for a game that
+ * plays its songs and its effects on studios of their own, such as Geist. After sndInit, the driver activates studios 1
+ * and 2 and feeds each into studio 0 through the game's input, as the game's set-up does. A function of the game's
+ * set-up then sets the aux effects of those studios (after_init). The game's calls of sndVolume follow, in place of the
+ * call of 127. Once the output mode is set, the driver gives the inputs the volumes of the game's options. A sound's
+ * entry in the catalogue names its studio. That driver's parameter block contains 17 more words after the two of
+ * MUSYX_UPLOAD. The code that only that driver runs stays under MUSYX_STUDIOS.
+ *
+ * Build with `driver/build.py musyx`, `driver/build.py musyx_upload`, `driver/build.py musyx_song_controls` and
+ * `driver/build.py musyx_studios` (clang). The results are committed as src/rip/driver_musyx_blob.h,
+ * src/rip/driver_musyx_upload_blob.h, src/rip/driver_musyx_song_controls_blob.h and
+ * src/rip/driver_musyx_studios_blob.h. Building GCSF itself requires no PowerPC toolchain.
  */
 
 #include "driver.h"
@@ -102,6 +111,12 @@
 /* The forms of sndSeqPlay: sndSeqPlayEx takes a studio after the parameters. */
 #define SEQ_PLAY_WITHOUT_STUDIO 0u
 #define SEQ_PLAY_WITH_STUDIO 1u
+
+#ifdef MUSYX_STUDIOS
+/* The studios that the game activates besides studio 0, and the calls of sndVolume in its set-up */
+#define EXTRA_STUDIOS 2u
+#define VOLUME_CALLS 3u
+#endif
 
 struct Params {
     u32 magic;
@@ -178,6 +193,22 @@ struct Params {
     u32 snd_set_upload_callback;
     /* void aramSyncTransferQueue(void): waits until MusyX's queue of copies to ARAM is empty */
     u32 aram_sync;
+#endif
+#ifdef MUSYX_STUDIOS
+    /* bool sndActivateStudioEx(u8 studio, bool is_master, SND_STUDIO_TYPE type), bool sndAddStudioInput(u8 studio,
+     * SND_STUDIO_INPUT* input) and bool sndRemoveStudioInput(u8 studio, SND_STUDIO_INPUT* input) */
+    u32 snd_activate_studio_ex;
+    u32 snd_add_studio_input;
+    u32 snd_remove_studio_input;
+    /* For studios 1 and 2: the address of the game's SND_STUDIO_INPUT that feeds the studio into studio 0, or 0 for a
+     * studio that the game doesn't activate. The input's first byte is its volume. MusyX keeps the address. */
+    u32 studio_input[EXTRA_STUDIOS];
+    /* The volume that the game's options give each input once the game runs */
+    u32 input_volume[EXTRA_STUDIOS];
+    /* The calls of sndVolume that the game's set-up makes after its aux effects, each as its volume, its time and its
+     * group. They replace driver/musyx.c's call of sndVolume(127, 0, 0xff). */
+    u32 volume_call_count;
+    u32 volume_calls[VOLUME_CALLS * 3];
 #endif
 #ifdef MUSYX_SONG_CONTROLS
     /* bool sndSeqCntrl(u32 seq, u8 channel, u8 controller, u8 value) */
@@ -296,7 +327,8 @@ static void set_song_controls(u32 alarm, u32 context) {
 #endif
 
 #ifdef MUSYX_UPLOAD
-/* The bytes of each chunk that MusyX asks for. The game asks for chunks of that size too. */
+/* The bytes of each chunk that MusyX asks for. Pokémon Channel asks for chunks of that size too. Geist asks for chunks
+ * of 0x8000 bytes. The size changes only how long the groups take to load before the sound starts. */
 #define UPLOAD_CHUNK 0x20000u
 
 /* The DVDFileInfo of the sample file of the set whose groups the driver pushes, and the buffer for a chunk. */
@@ -312,6 +344,34 @@ static u32 upload(u32 offset, u32 bytes) {
     ((fn0)p->aram_sync)();
     read_file((u32)samples_info, upload_buffer, (bytes + 31) & ~31u, offset, 50);
     return upload_buffer;
+}
+#endif
+
+#ifdef MUSYX_STUDIOS
+/* Activates studios 1 and 2 as standard studios that aren't masters, and feeds each into studio 0 through the game's
+ * input, as the game's set-up does after sndInit. */
+static void activate_studios(void) {
+    volatile struct Params* p = &driver_params;
+    for (u32 s = 0; s < EXTRA_STUDIOS; s++) {
+        if (!p->studio_input[s])
+            continue;
+        ((fn3)p->snd_activate_studio_ex)(s + 1, 0, 0);
+        ((fn2)p->snd_add_studio_input)(0, p->studio_input[s]);
+    }
+}
+
+/* Gives each studio's input the volume of the game's options, as the game does once its options apply: the game
+ * removes the input, writes the new volume into its first byte and adds it again. */
+static void apply_input_volumes(void) {
+    volatile struct Params* p = &driver_params;
+    for (u32 s = 0; s < EXTRA_STUDIOS; s++) {
+        const u32 input = p->studio_input[s];
+        if (!input || *(volatile u8*)input == p->input_volume[s])
+            continue;
+        ((fn2)p->snd_remove_studio_input)(0, input);
+        *(volatile u8*)input = (u8)p->input_volume[s];
+        ((fn2)p->snd_add_studio_input)(0, input);
+    }
 }
 #endif
 
@@ -343,13 +403,24 @@ __attribute__((noreturn)) void driver_main(void) {
                            : ((fn5)p->snd_init)(p->voices, p->music, p->sfx, p->init_flags, p->aram_size);
     if (result != 0)
         fail(2);
+#ifdef MUSYX_STUDIOS
+    activate_studios();
+#endif
     for (u32 i = 0; i < AFTER_INIT_CALLS; i++)
         if (p->after_init[i])
             ((fn0)p->after_init[i])();
+#ifdef MUSYX_STUDIOS
+    for (u32 c = 0; c < p->volume_call_count && c < VOLUME_CALLS; c++)
+        ((fn3)p->snd_volume)(p->volume_calls[c * 3], p->volume_calls[c * 3 + 1], p->volume_calls[c * 3 + 2]);
+#endif
     if (p->snd_output_mode)
         ((fn1)p->snd_output_mode)(p->output_mode);
+#ifdef MUSYX_STUDIOS
+    apply_input_volumes();
+#else
     if (p->snd_volume)
         ((fn3)p->snd_volume)(127, 0, 0xff);
+#endif
 
     /* The catalogue and the sound's entry. */
     char path[32];

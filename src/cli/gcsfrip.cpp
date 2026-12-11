@@ -103,7 +103,7 @@ struct Job
     uint32_t sound_id;
     std::string label;
     std::optional<rip::Timing> timing;
-    std::string stop; // the emulation's error, for a sound that stops the machine before it makes a sound
+    rip::Stop stop; // the emulation's error, for a sound that the library refuses or that stops the machine first
     std::string file_name;
     std::optional<FileChunk> archive;
     std::vector<uint32_t> waves;  // the waves that the driver loads, for a profile whose driver NamesWaves
@@ -485,17 +485,24 @@ std::size_t MeasureJobs(std::vector<Job>& jobs, const GameLibrary& library, cons
 
     xsflib::cli::AnalyzeLengths(jobs, threads, analyze, settings);
 
-    // A sound that stopped the emulated machine before it made a sound gives the emulation's error. xsflib's SkipSilent
-    // takes the other silent sounds out.
+    // A sound that the sound library refuses to start is named as such. A sound that stopped the emulated machine
+    // before it made a sound gives the emulation's error. xsflib's SkipSilent takes the other silent sounds out.
     const auto stopped_silent = [](const Job& job)
     {
-        if (!job.timing || !job.timing->silent || job.stop.empty())
+        if (!job.timing || !job.timing->silent || job.stop.error.empty())
         {
             return false;
         }
 
-        std::fprintf(stderr, "skipped %s: the game's code stops before it makes a sound (%s)\n", job.label.c_str(),
-                     job.stop.c_str());
+        if (job.stop.refused)
+        {
+            std::fprintf(stderr, "skipped %s: the sound library refuses to start it\n", job.label.c_str());
+        }
+        else
+        {
+            std::fprintf(stderr, "skipped %s: the game's code stops before it makes a sound (%s)\n", job.label.c_str(),
+                         job.stop.error.c_str());
+        }
 
         return true;
     };
@@ -513,6 +520,12 @@ int WriteRip(const std::string& input, const Options& o, xsflib::cli::FileNameRe
     const fs::path out_dir = o.out_dir.empty() ? xsflib::rip::DefaultOutputDir(input, "_gcsf") : fs::path(o.out_dir);
     std::error_code ec;
     fs::create_directories(out_dir, ec);
+    if (ec)
+    {
+        std::fprintf(stderr, "error: can't write %s\n", xsflib::Utf8(out_dir).c_str());
+        return 1;
+    }
+
     xsflib::rip::FileNames& names = xsflib::cli::NamesIn(registries, out_dir, ".gcsflib", ".minigcsf");
     std::string library_base = common.at("game");
     if (profile.library_per_disc && game.boot.size() > 6)
@@ -521,12 +534,13 @@ int WriteRip(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         library_base += " Disc " + std::to_string(game.boot[6] + 1);
     }
 
-    const std::string lib_name = names.LibraryIn(out_dir, library_base, library);
-    if (!xsflib::rip::WriteFile(out_dir / xsflib::PathFromUtf8(lib_name), library))
+    const std::optional<std::string> written = xsflib::cli::WriteLibrary(out_dir, names, library_base, library);
+    if (!written)
     {
-        std::fprintf(stderr, "error: can't write %s\n", xsflib::Utf8(out_dir / xsflib::PathFromUtf8(lib_name)).c_str());
         return 1;
     }
+
+    const std::string& lib_name = *written;
 
     // A sequence that no sound plays gives its file's name in gcsf_sound. A driver that NamesWaves gets the sound's
     // waves. A variant of a port effect gets its ports in gcsf_var. A piece whose tracks the game mutes as it starts it

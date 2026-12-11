@@ -3,7 +3,7 @@
 GCSF is a PSF-family music rip format for Nintendo GameCube sequenced audio. It covers the music and sound effects that
 GameCube games play through JAudio, the sound library of Nintendo EAD's JSystem, in both of its generations: JAudio1 and
 JAudio2. It also covers the songs that games play through MusyX, the sound library of Factor 5, and the sound effects of
-16 MusyX games. Final Fantasy Crystal Chronicles plays its music and its sound effects through the Red driver by Square,
+17 MusyX games. Final Fantasy Crystal Chronicles plays its music and its sound effects through the Red driver by Square,
 and GCSF covers both. Animal Crossing and its Japanese releases play their sound through a port of Nintendo's sound
 library for the Nintendo 64. GCSF covers those as well. On the Pokémon Colosseum Bonus Disc, HAL Laboratory's sound
 library plays the sequenced sound effects, and GCSF rips those too.
@@ -192,22 +192,31 @@ for example `SFX_cancel`.
 - **The NDDEMO tech demo**, a GameCube disc that never went on sale: its nine songs and its four sound effects. A rip
   names a song after its file, for example `coins`. An effect is named as the header of the disc names it, for example
   `SFXcoin_oneshot`.
+- **Geist** (USA): 31 songs and 1,175 sound effects. A rip names a song as the sound files of the game do, for example
+  `1A_roam_meat`, and an effect too, for example `Can_Rolling`. Two song IDs of the game play the same song. A rip lists
+  it once, as `NOTHING`. It makes no sound, and the ripper skips it. The ripper also skips three effects that MusyX
+  refuses to start in a rip, such as `bridgetone`. The game streams the music of its menu and its cutscenes.
+  GCSF doesn't rip the streams. The disc contains eight more song files that the game never plays, such as `poptest`.
+  GCSF leaves them out, and the samples in the `CubeSPD` files too.
 
-## Tools
+## Ripping a game
 
-| Tool | Description |
-|---|---|
-| `gcsfrip [options] <input>...` | Rips each input into a `.gcsflib` and a `.minigcsf` per sound. The output goes in a folder next to the input. The folder name is the input name with `_gcsf` added. A `.gcsflib` that differs from one of the same name in the folder gets the next free name, such as `<name>_2.gcsflib`. The rips already in the folder then still play. To replace earlier rips, rip into an empty folder. An input is a GameCube disc image or an extracted disc. An extracted disc is a folder with `sys/main.dol` and `files/`, either directly or in a `DATA` folder. Dolphin extracts discs in these layouts. `--list` lists a game's sounds. `--only` and `--bgm` choose what to rip. Sounds that make no sound are listed and skipped. Streams are left out. The sequence archive can contain music that no sound of the game plays. Each such sequence gets a `.minigcsf` too, named after its file. `--sound-files` reads the sound files from another release of the game (see below). `--help` shows the rest. |
-| `gcsfplay [options] <file>...` | Renders each `.minigcsf` to a WAV file next to it at 32,028 Hz. The length and fade come from the file's tags. Each file plays as an album track: 0.5 s of silence, the file from its first sound, then 1 s of silence. `--raw` renders the file as it is. `-o FILE` writes FILE instead. Its extension selects WAV or FLAC. `--length` and `--fade` override the tags. `--fade-exponent P` sets the curve of the fade, from 0.5 to 4: 1 fades linearly, and the default, 2, fades with the square of the time left in the fade. Most soundtrack albums fade that way. `--info` shows a file's tags and libraries. `--help` shows the rest. |
-| `plugins/foobar2000` | foobar2000 input component: `foo_input_gcsf.component` for macOS and `foo_input_gcsf.dll` for Windows. Both are built with the foobar2000 SDK (see its [README](plugins/foobar2000/README.md)). |
-| `plugins/xmplay` | XMPlay input plugin: `xmp-gcsf.dll`, a 32-bit DLL for XMPlay on Windows, built with clang-cl and the XMPlay plugin SDK (see its [README](plugins/xmplay/README.md)). |
+```
+gcsfrip [options] <input>...
+```
+
+`gcsfrip` rips each input into a `.gcsflib` and a `.minigcsf` per sound. The output goes in a folder next to the input.
+The folder name is the input name with `_gcsf` added. A `.gcsflib` that differs from one of the same name in the folder
+gets the next free name, such as `<name>_2.gcsflib`. The rips already in the folder then still play. To replace earlier
+rips, rip into an empty folder. An input is a GameCube disc image or an extracted disc. An extracted disc is a folder
+with `sys/main.dol` and `files/`, either directly or in a `DATA` folder. Dolphin extracts discs in these layouts.
+`--list` lists a game's sounds. `--only` and `--bgm` choose what to rip. Sounds that make no sound are listed and
+skipped. Streams are left out. The sequence archive can contain music that no sound of the game plays. Each such
+sequence gets a `.minigcsf` too, named after its file. `--sound-files` reads the sound files from another release of the
+game (see below). `--help` shows the rest.
 
 `gcsfrip` reads disc images in every common format: ISO (`.iso`, `.gcm`), NKit (`.nkit.iso`), RVZ, WIA, GCZ, CISO and
 WDF, whole or split into pieces.
-
-Both tools accept multiple inputs and continue if one fails. A nonexistent input path stops the command before it writes
-any files. For example, `gcsfrip game.rvz` writes `game_gcsf/`. `gcsfplay game_gcsf/*.minigcsf` then renders every sound
-in it. `--version` shows a tool's version.
 
 ### Sound files from another release
 
@@ -263,6 +272,28 @@ terminal:
 
     gcsfrip --bgm "Donkey Kong Jungle Beat.ciso"
 
+## Playing GCSF files
+
+```
+gcsfplay [options] <file>...
+```
+
+`gcsfplay` renders each `.minigcsf` to a WAV file next to it at 32,028 Hz. The length and fade come from the file's
+tags. Each file plays as an album track: 0.5 s of silence, the file from its first sound, then 1 s of silence. `--raw`
+renders the file as it is. `-o FILE` writes FILE instead. Its extension selects WAV or FLAC. `--length` and `--fade`
+override the tags. `--fade-exponent P` sets the curve of the fade, from 0.5 to 4: 1 fades linearly, and the default, 2,
+fades with the square of the time left in the fade. Most soundtrack albums fade that way. `--info` shows a file's tags
+and libraries. `--help` shows the rest.
+
+Both tools accept multiple inputs and continue if one fails. A nonexistent input path stops the command before it writes
+any files. For example, `gcsfrip game.rvz` writes `game_gcsf/`. `gcsfplay game_gcsf/*.minigcsf` then renders every sound
+in it. `--version` shows a tool's version.
+
+| Tool | Description |
+|---|---|
+| `plugins/foobar2000` | foobar2000 input component: `foo_input_gcsf.component` for macOS and `foo_input_gcsf.dll` for Windows. Both are built with the foobar2000 SDK (see its [README](plugins/foobar2000/README.md)). |
+| `plugins/xmplay` | XMPlay input plugin: `xmp-gcsf.dll`, a 32-bit DLL for XMPlay on Windows, built with clang-cl and the XMPlay plugin SDK (see its [README](plugins/xmplay/README.md)). |
+
 ### Downloads
 
 The Releases page has `gcsfrip` and `gcsfplay` for 64-bit Windows, the foobar2000 component for 64-bit and 32-bit
@@ -313,6 +344,81 @@ ntdlib contains the tests of its code, such as the disc readers and the DSP. The
 Its disc test builds a small GameCube disc and stores it in every format that the reader supports, with each compression
 method and layout. The test then checks that every file reads back the same.
 
+## Known limitations
+
+- Only games with a driver profile can be ripped.
+- Sounds that play until the game stops them, such as ambiences, get two passes of their loop and a fade when the ripper
+  finds the loop. A sound that settles on a held note loops there. Other sounds play until their notes end. The analysis
+  plays music for up to an hour and a sound effect for up to ten minutes. A sound still playing at that limit gets a
+  length of ten minutes and a fade.
+- Only sequenced sound is ripped. Use tools such as vgmstream for streams (`.ast`, `.adp`, `.str`). Navi Trackers, a
+  mode that only Four Swords Plus has, plays its music from streams. Star Wars Rogue Squadron III: Rebel Strike streams
+  all of its music. Geist streams the music of its menu and its cutscenes.
+- The ripper leaves out the effects of one voice file of Tales of Symphonia. The file has no pool. MusyX can't load its
+  group without one.
+- GCSF doesn't rip the sound effects of Resident Evil. The code of a room changes the channel levels of some songs while
+  they play, above all those of the ambiences. A rip plays each song at the levels in its file, apart from the six
+  mixes.
+- A rip plays each effect of Metroid Prime, Metroid Prime 2: Echoes and Paper Mario: The Thousand-Year Door with the
+  settings that the game's table gives it. The game places its effects in the world and can change their volumes and
+  pans as they play. A rip plays each effect of Rebel Strike at the volume and the pan of its group, without the reverb
+  that a level gives it.
+- The code of Tales of Symphonia and Rogue Leader can give an effect a pan. A rip plays each of their effects in the
+  centre. Star Fox Adventures sends its effects to a reverb in some places of its world. Resident Evil Zero sends its
+  effects to an aux bus. A rip plays the effects of both games without those sends.
+- 19 effects of Rebel Strike jump back through GOTO steps of their macros. The ripper doesn't find those loops. Their
+  rips play for ten minutes, then fade.
+- Some effects of Tales of Symphonia and Rogue Leader keep going until the game stops them. The ripper finds no loop in
+  them. Their rips play for ten minutes, then fade.
+- Four effects of Metroid Prime and one of Metroid Prime 2: Echoes play only some of the times that the game starts
+  them. In a rip, each one makes a random choice that silences it. The ripper skips it. One more effect of Metroid Prime
+  2: Echoes, `SFXspb_a_needlexp_00_oneshot`, tests a variable of the MusyX macros. In a rip, the test skips its sample.
+  The ripper skips the effect.
+- Eight songs of Rogue Leader play a stream along with sequenced notes: The Battle Of Yavin I and III, Hyperspace,
+  Imperial Attack, The Asteroid Field, Celebration & End Titles, and two songs that the music hall doesn't list. A rip
+  of one of them would play only its notes. The ripper leaves them out.
+- Some cutscene songs of Resident Evil Zero start with a rest that times the music to the scene. A rip plays the rest.
+  `bgm_78` is silent for 53 s before its music starts, `bgm_79` for 19 s and `bgm_88` for 16 s.
+- The continuous sounds of Animal Crossing and its Japanese releases, such as rivers, the sea and insects, aren't
+  ripped. Neither are the villagers' voices.
+- The program on the Bonus Disc contains a second set of 825 effects that it never loads. GCSF doesn't rip them.
+- Some effects of The Wind Waker read the reverb of the room that they play in. A few of them make no sound in a rip
+  with any value. The ripper skips them. `docs/gcsf.md` lists them.
+- A rip plays `LuigiSings` in 20 states of Luigi's Mansion. Each one takes the most health of its band. In the game, the
+  tempo falls further as Luigi loses health within a band. While the lights are on, the tempo follows Luigi's steps. A
+  rip of the lit room plays the tempo of Luigi standing still.
+- In Luigi's Mansion, `BabyBattle` and `BlueBattle` in state 2 and `KuppaBattle` in state 1 play their first 70 ms at
+  the tempo of the piece, then at the tempo of the state.
+- In Luigi's Mansion, `TelesaBattle` plays faster as Luigi catches the small Boos of the fight. `TelesaBattle state 1`
+  plays the tempo of the first time the fight reaches that state.
+- 10 effects of Super Mario Sunshine loop inside a subroutine. The ripper doesn't find those loops. Their rips play for
+  ten minutes.
+- In Donkey Kong Jungle Beat, the keys of a chord effect depend on the stage, the chord of the moment and the keys
+  before. A rip plays each chord effect in one state: over the music of one stage, from the first of the game's records
+  that names it. Some chord effects play no notes in that state. The ripper skips them. Some others repeat their steps
+  until the game stops them. They play for ten minutes, then fade. Later in a combo, the game moves some chord effects
+  on by more steps. A rip plays only the steps that start by themselves. Some effects that aren't chord effects take
+  their notes from values that the game sets as it plays them. They play nothing in a rip. The ripper skips them.
+- A rip of a state of Jungle Beat's music plays that state from the start of the piece. The game moves from one state to
+  the next with a short fade. The rips leave out those changes.
+- 16 level sounds of Mario Kart: Double Dash!!, the ramps of the engines, play for ten minutes, then fade. The ripper
+  doesn't find their loops. Two pieces of music, the star music and the Chain Chomp music, loop every 6 and 11 seconds
+  but play for 4 min 27 s before the fade.
+- Some effects of Pikmin loop inside a subroutine. The ripper doesn't find those loops. Their rips play for ten minutes,
+  then fade. A rip plays the formation sound for one move only: a full move straight ahead. The chatter of the Pikmin
+  follows the state of the game through values that the game sets. The ripper leaves it out.
+- Pikmin 2 plays some pieces through a conductor, such as the music of its caves. The conductor picks the phrases at
+  random. Such a piece never repeats. Its rip plays for ten minutes, then fades.
+- Twilight Princess HD is missing one of the wave archives of the Wii release. `gcsfrip` warns about it. The sounds that
+  use it play without its waves.
+- The level scripts of Geist give a song its volume each time that they queue it. A rip plays a song at the volume that
+  most of those calls give it. Ten calls in three levels queue a song that the ripper can't identify. It leaves them
+  out. A rip plays each effect of Geist at the volume and the pan of its record in `Fear.m3d`, with the reverb that the
+  game sets at start-up. The game places some effects in the world, and some levels change the reverb.
+- The XMPlay plugin and the 32-bit foobar2000 component run the emulation more slowly than the 64-bit programs. On a
+  slow computer, the busiest pieces may not play in real time in them.
+- The output is stereo. Surround isn't played.
+
 ## Layout
 
 ```
@@ -344,8 +450,19 @@ Final Fantasy Crystal Chronicles, `driver_animal_crossing_blob.h` for Animal Cro
 Mori e+, `driver_colosseum_bonus_blob.h` for the Pokémon Colosseum Bonus Disc, `driver_musyx_blob.h` for Metroid Prime,
 Metroid Prime 2: Echoes, Paper Mario: The Thousand-Year Door, Tales of Symphonia, Star Fox Adventures, Rogue Leader,
 Rebel Strike, Pokémon Colosseum, Resident Evil Zero, Nintendo Puzzle Collection and the NDDEMO tech demo,
-`driver_musyx_song_controls_blob.h` for Resident Evil, `driver_musyx_upload_blob.h` for Pokémon Channel, and
-`driver_mario_party_blob.h` for Mario Party 4. Building GCSF itself requires no PowerPC toolchain.
+`driver_musyx_song_controls_blob.h` for Resident Evil, `driver_musyx_upload_blob.h` for Pokémon Channel,
+`driver_musyx_studios_blob.h` for Geist, and `driver_mario_party_blob.h` for Mario Party 4. Building GCSF itself
+requires no PowerPC toolchain.
+
+## Credits
+
+- [Luma's Workshop](https://lumasworkshop.com/wiki/Main_Page), by the Luma's Workshop contributors
+- [JaiSeqX](https://github.com/XAYRGA/JaiSeqX), by XAYRGA
+- [VGMTrans](https://github.com/vgmtrans/vgmtrans), by the VGMTrans contributors
+- [ac-decomp](https://github.com/ACreTeam/ac-decomp), by ACreTeam
+- [marioparty4](https://github.com/mariopartyrd/marioparty4), by mariopartyrd
+
+The credits for the code that GCSF builds on are in the READMEs of its libraries.
 
 ## Licence
 

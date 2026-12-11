@@ -25,16 +25,6 @@ plugin don't. Shipping `LICENSE` and this file meets all six requirements. The l
 file. The licences of zlib, liblzma and bzip2, and those of the foobar2000 SDK and its pfc library, require no notice in
 binaries. Only the tests contain the checks from seqlib. The XMPlay plugin contains no code from the XMPlay plugin SDK.
 
-## Reference material (no code taken)
-
-- [Dolphin](https://github.com/dolphin-emu/dolphin) (GPL-2.0-or-later) is the reference for how the DSP in ntdlib
-  behaves. No code is taken from it. Where GCSF follows the behaviour of Dolphin, the code was written from a
-  description of that behaviour. The writer hadn't read Dolphin's source for that part. The documentation of the WIA and
-  RVZ formats in Dolphin (`docs/WiaAndRvz.md`) describes those formats and the generator of the padding data on GameCube
-  and Wii discs.
-- [Wiimm's ISO Tools](https://wit.wiimm.de) document the WDF and CISO formats.
-- YAGCD (Yet Another GameCube Documentation) documents the hardware and the disc format of the GameCube.
-
 ## Game data
 
 Nothing in this repository licenses game data. Rips (`.gcsflib`) contain a game's code and sound files. These belong to

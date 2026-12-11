@@ -56,6 +56,10 @@ public:
     // Loading, Start, Render, the state, the error, the tags, LengthMs, FadeMs, Volume, Save and Restore come from
     // PlayerBase.
 
+    // The status word of the game's driver, such as xsflib::player::kDriverPlaying, or kDriverFailed with the failed
+    // step. After a failed Start, the word is the one that the driver last wrote. Before Start, it's kDriverPlaying.
+    uint32_t DriverStatus() const;
+
     // The emulated GameCube while the player plays, for tools that follow the game, such as the ripper's length
     // analysis. Null before Start.
     gc::System* System()
@@ -105,7 +109,6 @@ private:
         return output_;
     }
 
-    uint32_t DriverStatus() const;
     uint64_t EmulatedCycles() const;
     std::shared_ptr<const SourceSnapshot> SaveSource(const SourceSnapshot* previous) const;
     bool CanRestore(const SourceSnapshot* source) const;

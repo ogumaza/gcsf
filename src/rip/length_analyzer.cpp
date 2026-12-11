@@ -102,7 +102,7 @@ LengthAnalyzer::LengthAnalyzer(const std::vector<uint8_t>& library, const GamePr
 LengthAnalyzer::~LengthAnalyzer() = default;
 
 std::optional<Timing> LengthAnalyzer::Analyze(uint32_t id, const FileChunk* file, const std::vector<uint32_t>* waves,
-                                              std::vector<jaudio::WaveUse>* played, std::string* stop,
+                                              std::vector<jaudio::WaveUse>* played, Stop* stop,
                                               const xsflib::psf::Variables* ports,
                                               const ntdlib::flipper::z2::PieceState* state,
                                               xsflib::rip::Limit limit) const
@@ -121,8 +121,11 @@ std::optional<std::vector<jaudio::WaveUse>> LengthAnalyzer::FindWaves(
     uint32_t id, const FileChunk* file, const xsflib::psf::Variables* ports,
     const ntdlib::flipper::z2::PieceState* state) const
 {
+    // A sound that stops before it makes a sound has no waves to find.
     std::set<jaudio::WaveUse> found;
-    if (!Play(id, file, nullptr, &found, true, nullptr, ports, state, xsflib::rip::Limit::kDefault))
+    Stop stop;
+    if (!Play(id, file, nullptr, &found, true, &stop, ports, state, xsflib::rip::Limit::kDefault) ||
+        !stop.error.empty())
     {
         return std::nullopt;
     }
@@ -165,14 +168,36 @@ std::optional<std::vector<uint32_t>> LengthAnalyzer::FindWaveGroups(
 }
 
 std::optional<Timing> LengthAnalyzer::Play(uint32_t id, const FileChunk* file, const std::vector<uint32_t>* waves,
-                                           std::set<jaudio::WaveUse>* found, bool lookups_sound, std::string* stop,
+                                           std::set<jaudio::WaveUse>* found, bool lookups_sound, Stop* stop,
                                            const xsflib::psf::Variables* ports,
                                            const ntdlib::flipper::z2::PieceState* state, xsflib::rip::Limit limit) const
 {
     Player player;
-    if (!player.Load(SoundSet(impl_->library, id, file, waves, ports, state)) || !player.Start())
+    if (!player.Load(SoundSet(impl_->library, id, file, waves, ports, state)))
     {
         return std::nullopt;
+    }
+
+    // The timing of a sound that stops before it makes a sound, with the error and whether it was the refusal.
+    const auto silent = [stop](const std::string& error, bool refused)
+    {
+        if (stop)
+        {
+            *stop = Stop{error, refused};
+        }
+
+        return Timing{.length_ms = 0, .fade_ms = 0, .silent = true};
+    };
+
+    // An effect that MusyX refuses to start makes no sound. Any other failed start fails the analysis.
+    if (!player.Start())
+    {
+        if (!LibraryRefused(player.DriverStatus(), impl_->profile))
+        {
+            return std::nullopt;
+        }
+
+        return silent(player.Error(), true);
     }
 
     const std::optional<Timing> timing =
@@ -189,12 +214,7 @@ std::optional<Timing> LengthAnalyzer::Play(uint32_t id, const FileChunk* file, c
         return std::nullopt;
     }
 
-    if (stop)
-    {
-        *stop = error;
-    }
-
-    return Timing{.length_ms = 0, .fade_ms = 0, .silent = true};
+    return silent(error, false);
 }
 
 } // namespace gcsf::rip

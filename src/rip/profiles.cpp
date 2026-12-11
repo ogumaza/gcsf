@@ -62,7 +62,8 @@ const std::vector<GameProfile>& KnownProfiles()
                                                       kMarioParty4Eur,
                                                       kMarioParty4Jpn,
                                                       kPuzzleCollectionJpn,
-                                                      kNdDemoDisc};
+                                                      kNdDemoDisc,
+                                                      kGeistUsa};
 
     return profiles;
 }

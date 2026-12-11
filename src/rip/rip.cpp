@@ -30,6 +30,7 @@
 #include "ntdlib/ppc/branch.h"
 #include "xsflib/binary.h"
 #include "xsflib/bytes.h"
+#include "xsflib/player/player.h"
 #include "xsflib/text.h"
 
 #include "gcsf/format.h"
@@ -46,6 +47,7 @@
 #include "rip/driver_mario_party_blob.h"
 #include "rip/driver_musyx_blob.h"
 #include "rip/driver_musyx_song_controls_blob.h"
+#include "rip/driver_musyx_studios_blob.h"
 #include "rip/driver_musyx_upload_blob.h"
 #include "rip/driver_pacman_vs_blob.h"
 #include "rip/driver_pikmin2_blob.h"
@@ -135,6 +137,9 @@ std::optional<DriverImage> ImageOf(Driver driver)
     case Driver::kMusyXSongControls:
         return DriverImage{musyx_song_controls::kDriverBlob, musyx_song_controls::kDriverBase,
                            musyx_song_controls::kDriverEntry, musyx_song_controls::kDriverParams, /*wave_list=*/false};
+    case Driver::kMusyXStudios:
+        return DriverImage{musyx_studios::kDriverBlob, musyx_studios::kDriverBase, musyx_studios::kDriverEntry,
+                           musyx_studios::kDriverParams, /*wave_list=*/false};
     case Driver::kMarioParty:
         return DriverImage{mario_party::kDriverBlob, mario_party::kDriverBase, mario_party::kDriverEntry,
                            mario_party::kDriverParams, /*wave_list=*/false};
@@ -356,7 +361,14 @@ bool FindsWaves(const GameProfile& profile)
 bool UsesMusyXCatalogue(const GameProfile& profile)
 {
     return profile.driver == Driver::kMusyX || profile.driver == Driver::kMusyXUpload ||
-           profile.driver == Driver::kMusyXSongControls;
+           profile.driver == Driver::kMusyXSongControls || profile.driver == Driver::kMusyXStudios;
+}
+
+bool LibraryRefused(uint32_t driver_status, const GameProfile& profile)
+{
+    // The driver status of driver/musyx.c and its variants when sndFXStartEx refuses to start the effect: step 9.
+    constexpr uint32_t kMusyXEffectRefused = xsflib::player::kDriverFailed | 9;
+    return UsesMusyXCatalogue(profile) && driver_status == kMusyXEffectRefused;
 }
 
 bool TrimsLibrary(const GameProfile& profile)

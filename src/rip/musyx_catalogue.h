@@ -86,6 +86,9 @@ struct MusyXCatalogue
     std::vector<FileSet> sets;
     std::vector<std::vector<uint8_t>> songs;
     std::vector<Entry> entries;
+
+    // What the reader of the game's files leaves out of the sounds' settings (ntdlib's Catalogue::warnings).
+    std::vector<std::string> warnings;
 };
 
 // The catalogue of the game's sounds, from its files as the profile's `musyx_files` says. Throws xsflib::FormatError if

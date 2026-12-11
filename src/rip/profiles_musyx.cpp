@@ -100,7 +100,7 @@ std::vector<uint32_t> MusyXParams::Words() const
 
 // The places of some of the parameters among the words (kMusyXAuxCallbacks). Words() lists the fields in their order.
 static_assert(offsetof(MusyXParams, voices) == kMusyXVoices * 4);
-static_assert(offsetof(MusyXParams, studios) == kMusyXStudios * 4);
+static_assert(offsetof(MusyXParams, studios) == kMusyXStudioCount * 4);
 static_assert(offsetof(MusyXParams, aux_callback) == kMusyXAuxCallbacks * 4);
 static_assert(offsetof(MusyXParams, aux_user) == kMusyXAuxBlocks * 4);
 static_assert(offsetof(MusyXParams, aux_prepare) == kMusyXAuxPreparations * 4);
@@ -142,6 +142,38 @@ std::vector<uint32_t> MusyXUploadParams::Words() const
 {
     std::vector<uint32_t> words = musyx.Words();
     words.insert(words.end(), {snd_set_upload_callback, aram_sync});
+
+    return words;
+}
+
+// The parameters of driver/musyx_studios.c: driver/musyx_upload.c's (MusyXUploadParams), then sndActivateStudioEx,
+// sndAddStudioInput and sndRemoveStudioInput, the game's inputs of studios 1 and 2 and the volumes that the game's
+// options give them, and the calls of sndVolume in the game's set-up, each as its volume, its time and its group.
+// driver/musyx.c's Params says what each field means.
+struct MusyXStudioParams
+{
+    // The words in the order of the driver's parameter block.
+    std::vector<uint32_t> Words() const;
+
+    MusyXUploadParams upload;
+    uint32_t snd_activate_studio_ex = 0, snd_add_studio_input = 0, snd_remove_studio_input = 0;
+    std::array<uint32_t, 2> studio_input = {}, input_volume = {};
+    std::vector<std::array<uint32_t, 3>> volume_calls = {};
+};
+
+std::vector<uint32_t> MusyXStudioParams::Words() const
+{
+    constexpr std::size_t kVolumeCalls = 3;
+
+    std::vector<uint32_t> words = upload.Words();
+    words.insert(words.end(),
+                 {snd_activate_studio_ex, snd_add_studio_input, snd_remove_studio_input, studio_input[0],
+                  studio_input[1], input_volume[0], input_volume[1], static_cast<uint32_t>(volume_calls.size())});
+    for (std::size_t c = 0; c < kVolumeCalls; c++)
+    {
+        const std::array<uint32_t, 3> call = c < volume_calls.size() ? volume_calls[c] : std::array<uint32_t, 3>{};
+        words.insert(words.end(), call.begin(), call.end());
+    }
 
     return words;
 }
@@ -810,7 +842,7 @@ const GameProfile kResidentEvilZeroUsa = {
 // volumes from its options (see AddYoshisCookie).
 //
 // The length analysis reads the first of MusyX's song instances, at 0x80203500. The instance's 16 sections start
-// 0x14E8 bytes in, 0x38 bytes apart. Each section holds a count of loops at +0x34.
+// 0x14E8 bytes in, 0x38 bytes apart. Each section contains a count of loops at +0x34.
 const GameProfile kPuzzleCollectionJpn = {
     .name = "Nintendo Puzzle Collection",
     .game_id = "GPZJ01",
@@ -968,7 +1000,7 @@ const GameProfile kMetroidPrime2Usa = {
 // to stereo. A rip writes the chorus's settings: a delay of 10 ms, no variation and a period of 500 ms.
 //
 // The length analysis reads the first of MusyX's song instances, at 0x803EBDC0. The instance's 16 sections start
-// 0x1508 bytes in, 0x38 bytes apart. Each section holds a count of loops at +0x34.
+// 0x1508 bytes in, 0x38 bytes apart. Each section contains a count of loops at +0x34.
 const GameProfile kPaperMarioUsa = {
     .name = "Paper Mario: The Thousand-Year Door",
     .game_id = "G8ME01",
@@ -1289,6 +1321,112 @@ const GameProfile kNdDemoDisc = {
                      .dsp_size = 0xf0,
                      .state_offset = 0xe8,
                      .loop_handler = 0x8004aadc},
+};
+
+// Geist (USA, disc version 0). Its sound library is MusyX 2.0, the build of Metroid Prime 2's, under n-Space's sound
+// engine. The game plays its songs on studio 1 and its effects on studio 2. One sample file, Fear.samp, contains every
+// sample of the game, more than fits in main memory. The game hands MusyX the samples a chunk at a time, through
+// MusyX's upload callback. A rip does the same through driver/musyx_studios.c. The menu's music and the cutscenes'
+// music are streams. A rip leaves them out.
+//
+// The game's start-up (0x8000B034) calls DVDInit (0x8000B064), initialises the ARAM with a stack of 10 entries at
+// 0x803CFFBC (0x8000B07C) and its queue. The game's sound set-up (0x801719BC) starts the audio interface (0x80171AD8),
+// sets MusyX's memory hooks and calls sndInit: 64 voices, 32 for music, 32 for effects, three studios, the flag that
+// encodes the default studio for Dolby Pro Logic II, and 0x880000 bytes of ARAM (0x80171AFC). It activates studios 1
+// and 2 and feeds each into studio 0 through its inputs at 0x804D2FEC (volume 0x3F) and 0x804D2FF0 (volume 0x7F),
+// from 0x80171B00 to 0x80171B34. Its aux set-up (0x801740EC) then gives studio 1's aux A MusyX's high-quality reverb
+// and studio 2's aux A the game's reverb, with the settings of the room preset 0, "Default". That set-up reads only the
+// game's tables and writes only its blocks. The driver calls it. The set-up then calls sndVolume(127, 0, 0xFF),
+// sndVolume(127, 32, 0xFD) and sndVolume(127, 32, 0xFE), sndMasterVolume(0, 0, 1, 1), and sets the output mode that the
+// console's setting gives (0x80171B80). A rip plays it as on a console set to stereo. The game sets the upload callback
+// with chunks of 0x8000 bytes (0x80171BF8). The driver's chunks of 0x20000 bytes change only how long the groups take
+// to load before the sound starts.
+//
+// The menu then raises the master volume to 127 over 250 ms (0x80170158), the state that a rip starts in. It applies
+// the default options (0x8016F950): it removes each studio's input, writes the option's volume into the input's first
+// byte, and adds the input again. Studio 1's input takes the music's 64 and studio 2's the effects' 85. Logged Dolphin
+// runs of the game to its first level show each of these calls with its arguments.
+//
+// The disc's library has DVDReadAsyncPrio. The length analysis reads the first of MusyX's song instances, at
+// 0x804AB5C0. The instance's 16 sections start 0x1508 bytes in, 0x38 bytes apart. Each section contains a count of
+// loops at +0x34. The functions and MusyX's state are where Metroid Prime 2's and Paper Mario's code puts them, found
+// by the same code in this main.dol.
+const GameProfile kGeistUsa = {
+    .name = "Geist",
+    .game_id = "GITE01",
+    .dol_sha1 = "6612f52ce6c50bb831ffddd5264b22973304f288",
+    .main = 0x8000ddf4,
+    .driver = Driver::kMusyXStudios,
+    .library = SoundLibrary::kMusyX,
+    .params =
+        MusyXStudioParams{
+            .upload =
+                {
+                    .musyx =
+                        {
+                            .os_sleep_thread = 0x803154d0,
+                            .os_get_arena_lo = 0x8030eee4,
+                            .os_get_arena_hi = 0x8030eedc,
+                            .startup = {0x80301a54}, // DVDInit
+                            .dvd_open = 0x80301534,
+                            .dvd_read_async_prio = 0x80301844,
+                            .dvd_get_command_block_status = 0x80303dd8,
+                            .dvd_close = 0x803015fc,
+                            .ar_init = 0x802f6d7c,
+                            .aram_blocks = 0x803cffbc,
+                            .aram_block_count = 10,
+                            .arq_init = 0x802f88bc,
+                            .ai_init = 0x8031a1b4,
+                            .snd_set_hooks = 0x8033dda4,
+                            .snd_init = 0x8033a230,
+                            .init_form = 1, // sndInit takes the number of studios
+                            .voices = 64,
+                            .music = 32,
+                            .sfx = 32,
+                            .studios = 3,
+                            .init_flags = 1, // SND_FLAGS_DEFAULT_STUDIO_DPL2
+                            .aram_size = 0x880000,
+                            .after_init = {0x801740ec}, // the aux set-up of studios 1 and 2
+                            .snd_output_mode = 0x803267e8,
+                            .output_mode = 1, // SND_OUTPUTMODE_STEREO
+                            .snd_push_group = 0x80333710,
+                            .snd_seq_play = 0x80333f00, // sndSeqPlayEx
+                            .seq_play_form = 1,         // sndSeqPlayEx takes a studio
+                            .snd_seq_volume = 0x80326130,
+                            .snd_fx_start_ex = 0x80326358,
+                            .snd_volume = 0x803266f4,
+                            .snd_fx_ctrl = 0x80326258,
+                            .snd_fx_ctrl14 = 0x803262b8,
+                            .snd_master_volume = 0x80326754,
+                            .master_volume = 127,
+                            .master_music = 1,
+                            .master_fx = 1,
+                        },
+                    .snd_set_upload_callback = 0x803336f0,
+                    .aram_sync = 0x8033e09c,
+                },
+            .snd_activate_studio_ex = 0x80326a2c,
+            .snd_add_studio_input = 0x80326ae4,
+            .snd_remove_studio_input = 0x80326b34,
+            .studio_input = {0x804d2fec, 0x804d2ff0},
+            .input_volume = {64, 85}, // the options' music and effects
+            .volume_calls = {{127, 0, 0xff}, {127, 32, 0xfd}, {127, 32, 0xfe}},
+        }
+            .Words(),
+    .musyx_files = MusyXFiles::kGeist,
+    .musyx_levels = 0x803a466c,
+    .musyx_song_studio = 1,   // 0x80171768
+    .musyx_effect_studio = 2, // 0x80175714
+    .song_lists = {0x804d5c94, 0x804d5c90},
+    .section_loops = 0x804acafc,
+    .section_loop_size = 0x38,
+    .musyx_voices = {.count = 64,
+                     .synth = 0x804d5cc8,
+                     .synth_size = 0x458,
+                     .dsp = 0x804d5dc0,
+                     .dsp_size = 0xf8,
+                     .state_offset = 0xf0,
+                     .loop_handler = 0x8032b894},
 };
 
 } // namespace gcsf::rip

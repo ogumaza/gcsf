@@ -152,6 +152,8 @@ std::optional<CatalogueLayout> LayoutOf(MusyXFiles files)
         return CatalogueLayout::kPuzzleCollection;
     case MusyXFiles::kNdDemo:
         return CatalogueLayout::kNdDemo;
+    case MusyXFiles::kGeist:
+        return CatalogueLayout::kGeist;
     case MusyXFiles::kNone:
         break;
     }
@@ -173,6 +175,7 @@ ntdlib::musyx::CatalogueTables TablesOf(const GameProfile& profile)
             .reverb_presets = profile.musyx_reverb_presets,
             .viewer_names = profile.viewer_names,
             .viewer_effects = profile.viewer_effects,
+            .levels = profile.musyx_levels,
             .song_volumes = profile.musyx_song_volumes};
 }
 
@@ -219,12 +222,13 @@ std::vector<MusyXCatalogue::Write> CatalogueWrites(const GameProfile& profile, c
 std::vector<MusyXCatalogue::Write> PuzzleWrites(const GameProfile& profile, const ntdlib::musyx::Module& module,
                                                 const ntdlib::musyx::Sound& sound)
 {
+    const bool standard_reverb = module.reverb && module.reverb->standard;
     std::vector<MusyXCatalogue::Write> writes =
-        PuzzleAuxWrites(profile, module.standard_reverb ? profile.other_reverb : profile.reverbs[0], module.chorus);
+        PuzzleAuxWrites(profile, standard_reverb ? profile.other_reverb : profile.reverbs[0], module.chorus);
     if (module.voices)
     {
         const uint32_t limits = profile.params.at(kMusyXVoices) << 24 | module.voices->music << 16 |
-                                module.voices->effects << 8 | profile.params.at(kMusyXStudios);
+                                module.voices->effects << 8 | profile.params.at(kMusyXStudioCount);
         writes.push_back({profile.musyx_voice_limits, limits});
     }
 
@@ -243,15 +247,18 @@ std::vector<MusyXCatalogue::Write> PuzzleWrites(const GameProfile& profile, cons
     return writes;
 }
 
-// The catalogue's entry of `sound`, with the words `writes`. A sound without a volume or a pan takes MusyX's.
-MusyXCatalogue::Entry EntryOf(ntdlib::musyx::Sound sound, std::vector<MusyXCatalogue::Write> writes)
+// The catalogue's entry of `sound` in the profile's game, with the words `writes`. A sound without a volume or a pan
+// takes MusyX's. The sound plays on the studio that the profile gives its kind.
+MusyXCatalogue::Entry EntryOf(const GameProfile& profile, ntdlib::musyx::Sound sound,
+                              std::vector<MusyXCatalogue::Write> writes)
 {
     MusyXCatalogue::Entry entry;
     entry.label = std::move(sound.name);
-    entry.kind =
-        sound.kind == ntdlib::musyx::SoundKind::kEffect ? MusyXCatalogue::Kind::kEffect : MusyXCatalogue::Kind::kSong;
+    const bool effect = sound.kind == ntdlib::musyx::SoundKind::kEffect;
+    entry.kind = effect ? MusyXCatalogue::Kind::kEffect : MusyXCatalogue::Kind::kSong;
     entry.volume = sound.volume.value_or(MusyXCatalogue::kDefaultVolume);
     entry.pan = sound.pan.value_or(MusyXCatalogue::kDefaultPan);
+    entry.studio = effect ? profile.musyx_effect_studio : profile.musyx_song_studio;
     entry.id = sound.id;
     entry.song_group = sound.song_group;
     entry.song = sound.song == ntdlib::musyx::kNoSong ? MusyXCatalogue::kNoSong : static_cast<uint16_t>(sound.song);
@@ -289,12 +296,13 @@ MusyXCatalogue GatherMusyX(const disc::GameFiles& game, const GameProfile& profi
     MusyXCatalogue catalogue;
     catalogue.sets = std::move(read.sets);
     catalogue.songs = std::move(read.songs);
+    catalogue.warnings = std::move(read.warnings);
     for (ntdlib::musyx::Sound& sound : read.sounds)
     {
         std::vector<MusyXCatalogue::Write> writes = *layout == CatalogueLayout::kPuzzleCollection
                                                         ? PuzzleWrites(profile, read.modules.at(sound.module), sound)
                                                         : CatalogueWrites(profile, sound);
-        catalogue.entries.push_back(EntryOf(std::move(sound), std::move(writes)));
+        catalogue.entries.push_back(EntryOf(profile, std::move(sound), std::move(writes)));
     }
 
     return catalogue;

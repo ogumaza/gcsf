@@ -377,9 +377,12 @@ std::vector<Sound> MusyXSongs(const disc::GameFiles& game, const GameProfile& pr
     return songs;
 }
 
-std::vector<Sound> CatalogueSounds(const disc::GameFiles& game, const GameProfile& profile)
+std::vector<Sound> CatalogueSounds(const disc::GameFiles& game, const GameProfile& profile,
+                                   std::vector<std::string>& warnings)
 {
     const MusyXCatalogue catalogue = GatherMusyX(game, profile);
+    warnings.insert(warnings.end(), catalogue.warnings.begin(), catalogue.warnings.end());
+
     std::vector<Sound> sounds;
     for (std::size_t i = 0; i < catalogue.entries.size(); i++)
     {

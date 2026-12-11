@@ -93,6 +93,10 @@ enum class Driver : uint8_t
     // driver/mario_party.c: Hudson's sound manager over MusyX, in Mario Party 4. It loads the base groups and the group
     // set that a .minigcsf names.
     kMarioParty,
+    // driver/musyx_studios.c: driver/musyx_upload.c for a game that plays its songs and its effects on studios of their
+    // own. The driver activates the studios and feeds them into studio 0 as the game's set-up does
+    // (GameProfile::musyx_song_studio and musyx_effect_studio).
+    kMusyXStudios,
 };
 
 // Where a game for driver/musyx.c keeps its MusyX files. The ripper gathers them into the catalogue of the game's
@@ -143,6 +147,10 @@ enum class MusyXFiles : uint8_t
     // The NDDEMO tech demo's files: a table of the songs' paths in the demo's code (GameProfile::musyx_songs), the
     // songs' files, one set of MusyX's files in audio/, and a header there that names the effects.
     kNdDemo,
+    // Geist's files: Fear.mmf contains the pool, the project, the sample directory and the names, Fear.samp the
+    // samples, Songs/ the songs and Fear.m3d the effects' settings. The level scripts queue the songs. The game's table
+    // of levels (GameProfile::musyx_levels) gives the scripts' order.
+    kGeist,
 };
 
 // A reverb of MusyX at `block` in the game's memory, and the settings that the game gives it. The reverb is a standard
@@ -164,7 +172,7 @@ struct MusyXReverb
 // before the driver sets them up, and the volumes and the fade-in before the driver uses them. Nintendo Puzzle
 // Collection's sounds change the aux effects and the volumes (see MusyXFiles::kPuzzleCollection). Resident Evil Zero's
 // cutscene songs set the fade-in (see MusyXFiles::kResidentEvil).
-inline constexpr uint32_t kMusyXVoices = 19, kMusyXStudios = 22;
+inline constexpr uint32_t kMusyXVoices = 19, kMusyXStudioCount = 22;
 inline constexpr uint32_t kMusyXAuxCallbacks = 35, kMusyXAuxBlocks = 37, kMusyXAuxPreparations = 39;
 inline constexpr uint32_t kMusyXGroupVolume = 46, kMusyXMasterVolume = 47, kMusyXSongFadeIn = 51;
 
@@ -514,6 +522,13 @@ struct GameProfile
     uint32_t musyx_songs = 0, musyx_song_count = 0;
     uint32_t embedded_dol = 0;
 
+    // The game's table of levels, in the order of play (see MusyXFiles::kGeist).
+    uint32_t musyx_levels = 0;
+
+    // The studios on which the game plays its songs and its effects. They're 0 but for driver/musyx_studios.c. That
+    // driver activates the others.
+    uint8_t musyx_song_studio = 0, musyx_effect_studio = 0;
+
     // Words that the driver writes for each sound after sndInit, each with its address (see MusyXCatalogue::Write).
     std::vector<std::pair<uint32_t, uint32_t>> musyx_writes = {};
 
@@ -684,8 +699,13 @@ bool NamesWaves(const GameProfile& profile);
 bool FindsWaves(const GameProfile& profile);
 
 // Whether the profile's driver plays the sounds of a MusyX catalogue (see GameProfile::musyx_files): driver/musyx.c,
-// driver/musyx_upload.c or driver/musyx_song_controls.c.
+// driver/musyx_upload.c, driver/musyx_song_controls.c or driver/musyx_studios.c.
 bool UsesMusyXCatalogue(const GameProfile& profile);
+
+// Whether the sound library refused to start a sound of the profile's game whose start failed with the driver status
+// `driver_status`. driver/musyx.c and its variants stop at step 9 when sndFXStartEx refuses the effect, for example
+// because no pushed group loads its macro.
+bool LibraryRefused(uint32_t driver_status, const GameProfile& profile);
 
 // Makes `game` read the profile's sound files from another release of the game: the start-up archive, the sequence
 // archive and the wave archives. The game's other files still come from `game`. `folder` holds the other release's
@@ -844,6 +864,14 @@ LoadedSet SoundSet(LoadedSet library, uint32_t id, const FileChunk* file = nullp
 // A sound's length and fade in milliseconds, and whether it never makes a sound.
 using xsflib::rip::Timing;
 
+// Why a sound made no sound, where the emulation stopped: the error, and whether the sound library refused to start
+// the sound (LibraryRefused). A sound that the library refuses never starts. Any other error stopped the machine.
+struct Stop
+{
+    std::string error;
+    bool refused = false;
+};
+
 // Works out how long sounds play by playing them in game mode: the library's game code with the driver, on the emulated
 // GameCube. Analyze and FindWaveGroups can be called from several threads at once.
 class LengthAnalyzer
@@ -862,15 +890,17 @@ public:
     // finished, or has run no command for 10 s with no ticks left to wait. Such a sound holds when a track idles, every
     // track has settled that way, and nothing has moved for 10 s. It loops there if it still sounds. The analysis of a
     // MusyX, Red or HAL sound follows the sound library's state instead (see MeasuredSound in rip/analysis.h). Returns
-    // nullopt when the sound can't be played. The emulated machine can stop with an error once the sound has started.
-    // The game's code may read past the end of a table, for example. A sound that stops the machine before the sound
-    // makes a sound is marked silent. `stop`, if given, then gets the error. `file`, `waves` and `ports`, if given, are
-    // as in BuildMini. `played`, if given, gets the waves that the sound's notes looked up, for a profile with wave
-    // discovery. `state`, if given, is as in BuildMini. The analysis stops at 600 s, or with `limit` kLong at 3,600 s
-    // (xsflib::rip::Limit). A sound at the limit gets 600 s and the fade under either limit.
+    // nullopt when the sound can't be played. A MusyX effect that sndFXStartEx refuses to start is marked silent.
+    // MusyX refuses an effect whose macro no pushed group loads, for example. The emulated machine can also stop with
+    // an error once the sound has started. The game's code may read past the end of a table, for example. A sound that
+    // stops the machine before the sound makes a sound is marked silent. `stop`, if given, gets the error of either
+    // case, and whether it was the refusal. `file`, `waves` and `ports`, if given, are as in BuildMini. `played`, if
+    // given, gets the waves that the sound's notes looked up, for a profile with wave discovery. `state`, if given, is
+    // as in BuildMini. The analysis stops at 600 s, or with `limit` kLong at 3,600 s (xsflib::rip::Limit). A sound at
+    // the limit gets 600 s and the fade under either limit.
     std::optional<Timing> Analyze(uint32_t id, const FileChunk* file = nullptr,
                                   const std::vector<uint32_t>* waves = nullptr,
-                                  std::vector<jaudio::WaveUse>* played = nullptr, std::string* stop = nullptr,
+                                  std::vector<jaudio::WaveUse>* played = nullptr, Stop* stop = nullptr,
                                   const xsflib::psf::Variables* ports = nullptr,
                                   const ntdlib::flipper::z2::PieceState* state = nullptr,
                                   xsflib::rip::Limit limit = xsflib::rip::Limit::kDefault) const;
@@ -893,7 +923,7 @@ private:
 
     // The waves that the sound plays. The sound plays with no wave group loaded. Each note still looks up its wave,
     // loaded or not. A lookup counts as a sound. The play ends where Analyze would end it. Returns nullopt when the
-    // sound can't be played, and an empty list when it plays no wave.
+    // sound can't be played or stops before it makes a sound (see Analyze), and an empty list when it plays no wave.
     std::optional<std::vector<jaudio::WaveUse>> FindWaves(uint32_t id, const FileChunk* file,
                                                           const xsflib::psf::Variables* ports,
                                                           const ntdlib::flipper::z2::PieceState* state) const;
@@ -902,7 +932,7 @@ private:
     // if it isn't null. For FindWaves, `lookups_sound` makes each lookup count as a sound. `stop`, `ports` and `state`
     // are as in Analyze.
     std::optional<Timing> Play(uint32_t id, const FileChunk* file, const std::vector<uint32_t>* waves,
-                               std::set<jaudio::WaveUse>* found, bool lookups_sound, std::string* stop,
+                               std::set<jaudio::WaveUse>* found, bool lookups_sound, Stop* stop,
                                const xsflib::psf::Variables* ports, const ntdlib::flipper::z2::PieceState* state,
                                xsflib::rip::Limit limit) const;
 
