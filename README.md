@@ -14,9 +14,9 @@ game. A rip requires a driver profile for the game. `docs/gcsf.md` specifies the
 
 ## Supported games
 
-Version 1 of the format supports the games below. GCSF doesn't rip streams, except the music of Geist's cutscenes and
-menu. For a game that streams its music, GCSF rips only its sequenced sounds. Where a game plays a piece in several
-states, a rip contains the piece as the game starts it and a variant for each other state.
+Version 1 of the format supports the games below. GCSF doesn't rip streams, except Geist's cutscene streams and the
+music of its menu. For a game that streams its music, GCSF rips only its sequenced sounds. Where a game plays a piece in
+several states, a rip contains the piece as the game starts it and a variant for each other state.
 
 ### JAudio games
 
@@ -196,13 +196,13 @@ for example `SFX_cancel`.
   names a song as the sound files of the game do, for example `1A_roam_meat`, and an effect too, for example
   `Can_Rolling`. Two song IDs of the game play the same song. A rip lists it once, as `NOTHING`. It makes no sound, and
   the ripper skips it. The ripper also skips three effects that MusyX refuses to start in a rip, such as `bridgetone`.
-  The game streams the music of its cutscenes from each level's pack. A rip names such a stream after the pack and its
-  place in the pack, for example `01A_X-00`. One stream has a name in the game's code, `01B_BossIntro`. Several levels
-  contain the same stream. A rip contains it once, and `--list` names its other places. Four streams that the game never
-  plays come last. The menu plays its music from two ADP files through the audio stream of the disc drive. A rip
-  contains it twice: `menuIntro`, the intro and then the loop, and `menuLoop`, the loop alone, as the game repeats it.
-  The disc contains eight more song files that the game never plays, such as `poptest`. GCSF leaves them out, and the
-  samples in the `CubeSPD` files too.
+  The game streams the sound of its cutscenes from each level's pack: music, with dialogue in some of them. A rip names
+  such a stream after the pack and its place in the pack, for example `01A_X-00`. One stream has a name in the game's
+  code, `01B_BossIntro`. Several levels contain the same stream. A rip contains it once, and `--list` names its other
+  places. Four streams that the game never plays come last. The menu plays its music from two ADP files through the
+  audio stream of the disc drive. A rip contains it twice: `menuIntro`, the intro and then the loop, and `menuLoop`, the
+  loop alone, as the game repeats it. The disc contains eight more song files that the game never plays, such as
+  `poptest`. GCSF leaves them out, and the samples in the `CubeSPD` files too.
 
 ## Ripping a game
 
@@ -216,9 +216,9 @@ gets the next free name, such as `<name>_2.gcsflib`. The rips already in the fol
 rips, rip into an empty folder. An input is a GameCube disc image or an extracted disc. An extracted disc is a folder
 with `sys/main.dol` and `files/`, either directly or in a `DATA` folder. Dolphin extracts discs in these layouts.
 `--list` lists a game's sounds. `--only` and `--bgm` choose what to rip. Sounds that make no sound are listed and
-skipped. Streams are left out, except the music of Geist's cutscenes and menu. The sequence archive can contain music
-that no sound of the game plays. Each such sequence gets a `.minigcsf` too, named after its file. `--sound-files` reads
-the sound files from another release of the game (see below). `--help` shows the rest.
+skipped. Streams are left out, except Geist's cutscene streams and the music of its menu. The sequence archive can
+contain music that no sound of the game plays. Each such sequence gets a `.minigcsf` too, named after its file.
+`--sound-files` reads the sound files from another release of the game (see below). `--help` shows the rest.
 
 `gcsfrip` reads disc images in every common format: ISO (`.iso`, `.gcm`), NKit (`.nkit.iso`), RVZ, WIA, GCZ, CISO and
 WDF, whole or split into pieces.
