@@ -679,13 +679,11 @@ ProgramChunks MiniChunks(uint32_t id, const FileChunk* file, const std::vector<u
     return chunks;
 }
 
-} // namespace
-
-std::vector<uint8_t> BuildMini(uint32_t id, const std::string& lib_name, Tags tags, const FileChunk* file,
-                               const std::vector<uint32_t>* waves, const xsflib::psf::Variables* ports,
-                               const ntdlib::flipper::z2::PieceState* state)
+// A .minigcsf with `chunks` and the reserved area `reserved`, from `lib_name`. `ports`, if given and not empty, go in
+// the gcsf_var tag.
+std::vector<uint8_t> WriteMini(const ProgramChunks& chunks, const std::string& lib_name, Tags tags,
+                               const xsflib::psf::Variables* ports, const std::vector<uint8_t>& reserved)
 {
-    const ProgramChunks chunks = MiniChunks(id, file, waves, state);
     ProgramBuilder program;
     for (const MemChunk& chunk : chunks.memory)
     {
@@ -703,10 +701,39 @@ std::vector<uint8_t> BuildMini(uint32_t id, const std::string& lib_name, Tags ta
         tags[kVariablesTag] = xsflib::psf::FormatVariables(*ports);
     }
 
-    return WritePsf(kPsfVersionGcsf, {}, program.Data(), tags);
+    return WritePsf(kPsfVersionGcsf, reserved, program.Data(), tags);
 }
 
-LoadedSet LibrarySet(const std::vector<uint8_t>& library)
+// The chunks of a .minigcsf of the drive's audio streams (see BuildDriveStreamMini).
+ProgramChunks DriveStreamChunks(uint32_t id, std::span<const FileChunk> files)
+{
+    ProgramChunks chunks = MiniChunks(id, nullptr, nullptr, nullptr);
+    chunks.files.assign(files.begin(), files.end());
+
+    return chunks;
+}
+
+} // namespace
+
+std::vector<uint8_t> BuildMini(uint32_t id, const std::string& lib_name, Tags tags, const FileChunk* file,
+                               const std::vector<uint32_t>* waves, const xsflib::psf::Variables* ports,
+                               const ntdlib::flipper::z2::PieceState* state)
+{
+    return WriteMini(MiniChunks(id, file, waves, state), lib_name, std::move(tags), ports, {});
+}
+
+std::vector<uint8_t> BuildDriveStreamMini(uint32_t id, const std::string& lib_name, Tags tags,
+                                          std::span<const FileChunk> files, ProcessDescriptor descriptor)
+{
+    descriptor.flags |= kFlagDriveStream;
+    return WriteMini(DriveStreamChunks(id, files), lib_name, std::move(tags), nullptr, descriptor.Serialize());
+}
+
+namespace
+{
+
+// The library's PSF file. Throws std::runtime_error if it can't be read.
+PsfFile ReadLibrary(const std::vector<uint8_t>& library)
 {
     PsfFile psf;
     if (auto err = ParsePsf(library, psf))
@@ -714,6 +741,31 @@ LoadedSet LibrarySet(const std::vector<uint8_t>& library)
         throw std::runtime_error("the library can't be read: " + *err);
     }
 
+    return psf;
+}
+
+// The process descriptor of the library's PSF file. Throws std::runtime_error if it has none.
+ProcessDescriptor DescriptorOf(const PsfFile& library)
+{
+    const std::optional<ProcessDescriptor> descriptor = ProcessDescriptor::Parse(library.reserved);
+    if (!descriptor)
+    {
+        throw std::runtime_error("the library has no process descriptor");
+    }
+
+    return *descriptor;
+}
+
+} // namespace
+
+ProcessDescriptor LibraryDescriptor(const std::vector<uint8_t>& library)
+{
+    return DescriptorOf(ReadLibrary(library));
+}
+
+LoadedSet LibrarySet(const std::vector<uint8_t>& library)
+{
+    const PsfFile psf = ReadLibrary(library);
     ProgramChunks chunks;
     if (auto err = ParseProgram(psf.program, chunks))
     {
@@ -723,11 +775,7 @@ LoadedSet LibrarySet(const std::vector<uint8_t>& library)
     LoadedSet set;
     set.memory = std::move(chunks.memory);
     set.files = std::move(chunks.files);
-    set.descriptor = ProcessDescriptor::Parse(psf.reserved);
-    if (!set.descriptor)
-    {
-        throw std::runtime_error("the library has no process descriptor");
-    }
+    set.descriptor = DescriptorOf(psf);
 
     return set;
 }
@@ -744,6 +792,18 @@ LoadedSet SoundSet(LoadedSet library, uint32_t id, const FileChunk* file, const 
     {
         library.tags[kVariablesTag] = xsflib::psf::FormatVariables(*ports);
     }
+
+    return library;
+}
+
+LoadedSet DriveStreamSet(LoadedSet library, uint32_t id, std::span<const FileChunk> files)
+{
+    ProgramChunks mini = DriveStreamChunks(id, files);
+    library.memory.insert(library.memory.end(), std::make_move_iterator(mini.memory.begin()),
+                          std::make_move_iterator(mini.memory.end()));
+    library.files.insert(library.files.end(), std::make_move_iterator(mini.files.begin()),
+                         std::make_move_iterator(mini.files.end()));
+    library.descriptor->flags |= kFlagDriveStream;
 
     return library;
 }

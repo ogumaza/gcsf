@@ -31,6 +31,7 @@
 #include "ntdlib/jaudio/wind_waker_ports.h"
 #include "ntdlib/jaudio/z2_starts.h"
 #include "ntdlib/jaudio/z2_states.h"
+#include "xsflib/byte_ranges.h"
 #include "xsflib/rip/length.h"
 
 #include "gcsf/format.h"
@@ -151,17 +152,6 @@ enum class MusyXFiles : uint8_t
     // samples, Songs/ the songs and Fear.m3d the effects' settings. The level scripts queue the songs. The game's table
     // of levels (GameProfile::musyx_levels) gives the scripts' order.
     kGeist,
-};
-
-// A reverb of MusyX at `block` in the game's memory, and the settings that the game gives it. The reverb is a standard
-// one (SND_AUX_REVERBSTD), or with `high` MusyX's high-quality reverb (SND_AUX_REVERBHI). That one also takes the
-// crosstalk between its channels. The driver writes the settings into the block before it prepares the reverb.
-struct MusyXReverb
-{
-    uint32_t block = 0;
-    float coloration = 0, mix = 0, time = 0, damping = 0, pre_delay = 0;
-    bool high = false;
-    float crosstalk = 0;
 };
 
 // Where some of driver/musyx.c's parameters are among the profile's words (GameProfile::params): the numbers of voices
@@ -515,9 +505,10 @@ struct GameProfile
 
     // A game for driver/musyx.c: where it keeps its MusyX files, and the table of songs in its code (see MusyXFiles).
     // A table without an end marker holds `musyx_song_count` entries. A game whose main.dol is a loader for a second
-    // DOL keeps that DOL at `embedded_dol`. `params` holds the driver's parameters from os_sleep_thread on. The
-    // reverbs of studio 0's aux A and aux B get their settings from `reverbs`. A game that picks aux A's reverb for
-    // each song keeps a byte for each song ID at `song_reverbs`. A byte of 2 picks `other_reverb` for aux A.
+    // DOL keeps that DOL at `embedded_dol`. `params` holds the driver's parameters from os_sleep_thread on. The game's
+    // catalogue gives the settings of studio 0's aux effects (ntdlib::musyx::Module). The driver writes them into the
+    // blocks of the aux effects in `params`. A game that picks aux A's reverb for each song keeps a byte for each song
+    // ID at `song_reverbs`. A byte of 2 picks the catalogue's other reverb for aux A.
     MusyXFiles musyx_files = MusyXFiles::kNone;
     uint32_t musyx_songs = 0, musyx_song_count = 0;
     uint32_t embedded_dol = 0;
@@ -528,6 +519,18 @@ struct GameProfile
     // The studios on which the game plays its songs and its effects. They're 0 but for driver/musyx_studios.c. That
     // driver activates the others.
     uint8_t musyx_song_studio = 0, musyx_effect_studio = 0;
+
+    // Whether the rip plays the streams of the levels' cutscenes, for driver/musyx_studios.c (see rip/streams.h). The
+    // game's table of levels (`musyx_levels`) gives the levels' scripts and packs. `musyx_stream_writes` are the words
+    // that the driver writes for each stream, each with its address. `musyx_code_streams` are the IDs of the streams
+    // that the game's code plays, not a level's script.
+    bool musyx_level_streams = false;
+    std::vector<std::pair<uint32_t, uint32_t>> musyx_stream_writes = {};
+    std::vector<uint32_t> musyx_code_streams = {};
+
+    // Whether the rip plays the drive's audio streams that the levels' scripts play, for driver/musyx_studios.c (see
+    // rip/drive_streams.h). The game's table of levels (`musyx_levels`) gives the levels' scripts.
+    bool musyx_drive_streams = false;
 
     // Words that the driver writes for each sound after sndInit, each with its address (see MusyXCatalogue::Write).
     std::vector<std::pair<uint32_t, uint32_t>> musyx_writes = {};
@@ -547,13 +550,10 @@ struct GameProfile
     // Pokémon Colosseum's tables in common_rel, as offsets in the module's file (see MusyXFiles::kColosseum): the
     // songs' files, in `musyx_file_count` entries, and the settings of the reverb's presets.
     uint32_t musyx_file_table = 0, musyx_file_count = 0, musyx_reverb_presets = 0;
-    std::array<MusyXReverb, 2> reverbs = {};
     uint32_t song_reverbs = 0;
-    MusyXReverb other_reverb = {};
 
     // The callback and the preparation of MusyX's standard reverb, for a game whose sounds can give aux A that reverb
-    // in place of the effect in `params`. `other_reverb` then holds the reverb's block and settings (see
-    // MusyXFiles::kPuzzleCollection).
+    // in place of the effect in `params` (see MusyXFiles::kPuzzleCollection).
     std::array<uint32_t, 2> standard_reverb = {};
 
     // The word in MusyX's state that holds the numbers of voices, for a game whose sounds limit them in other ways
@@ -743,6 +743,18 @@ bool IsMusic(const jaudio::SoundEntry& sound);
 // states: each state but state 0. Row i of the list is row singing_states.size() + i of the table.
 std::vector<BossState> LaterBossStates(const GameProfile& profile);
 
+// A stream in a level's pack (see rip/streams.h): the pack's path on the disc, the bytes [first, end) of the pack that
+// the stream's sectors fill, whether a script or the game's code plays it, and the other places in the packs that
+// contain the same stream, by their labels.
+struct PackStream
+{
+    std::string pack;
+    uint32_t first = 0;
+    uint32_t end = 0;
+    bool played = true;
+    std::vector<std::string> copies;
+};
+
 // A sound as gcsfrip lists and rips it: the value that the driver's parameter block takes as the sound, the label for
 // the sound's files and tags, and whether the sound is music.
 struct Sound
@@ -751,6 +763,15 @@ struct Sound
     std::string label;
     bool music;
     bool stream = false; // a stream: an audio file on the disc, which GCSF doesn't rip
+
+    // A stream of a level's cutscenes (GameProfile::musyx_level_streams): the pack's path on the disc and the bytes of
+    // the stream in it. GCSF rips these streams. Other sounds have none.
+    std::optional<PackStream> pack_stream = {};
+
+    // The drive's audio streams that a level's script plays (GameProfile::musyx_drive_streams): the paths on the disc
+    // of the ADP files of the sound's tracks (see rip/drive_streams.h). GCSF rips these streams. Other sounds have
+    // none.
+    std::vector<std::string> drive_files = {};
 
     // The ports that the driver sets for a variant of an effect (GameProfile::port_effects). The variant's gcsf_var tag
     // holds them, and its label is the effect's, a space and the tag's value. Other sounds have none.
@@ -849,17 +870,31 @@ std::vector<uint8_t> BuildMini(uint32_t id, const std::string& lib_name, Tags ta
                                const xsflib::psf::Variables* ports = nullptr,
                                const ntdlib::flipper::z2::PieceState* state = nullptr);
 
+// A .minigcsf that plays sound `id`, the drive's audio streams of a level's script (Sound::drive_files), from
+// `lib_name`. `files` are the sound's ADP files, whole. The .minigcsf's process descriptor is the library's
+// `descriptor` with kFlagDriveStream. A player then mixes the drive's stream and renders at kDriveStreamSampleRate.
+std::vector<uint8_t> BuildDriveStreamMini(uint32_t id, const std::string& lib_name, Tags tags,
+                                          std::span<const FileChunk> files, ProcessDescriptor descriptor);
+
 // A library's contents (from BuildLibrary) as a player loads them: the library's chunks and its process descriptor.
 // Throws std::runtime_error if the library can't be read or has no process descriptor. The length analysis reads a
 // library once and plays each sound from a copy of the set (SoundSet). xsflib's LoadSet would read and decompress the
 // library again for each sound.
 LoadedSet LibrarySet(const std::vector<uint8_t>& library);
 
+// The process descriptor of a library (from BuildLibrary). Throws std::runtime_error if the library can't be read or
+// has no process descriptor.
+ProcessDescriptor LibraryDescriptor(const std::vector<uint8_t>& library);
+
 // `library` with the chunks and the gcsf_var tag that the .minigcsf of sound `id` adds (see BuildMini). A player plays
 // the sound from the set.
 LoadedSet SoundSet(LoadedSet library, uint32_t id, const FileChunk* file = nullptr,
                    const std::vector<uint32_t>* waves = nullptr, const xsflib::psf::Variables* ports = nullptr,
                    const ntdlib::flipper::z2::PieceState* state = nullptr);
+
+// `library` with the chunks that the .minigcsf of sound `id` of the drive's audio streams adds, and its descriptor's
+// kFlagDriveStream (see BuildDriveStreamMini).
+LoadedSet DriveStreamSet(LoadedSet library, uint32_t id, std::span<const FileChunk> files);
 
 // A sound's length and fade in milliseconds, and whether it never makes a sound.
 using xsflib::rip::Timing;
@@ -905,6 +940,15 @@ public:
                                   const ntdlib::flipper::z2::PieceState* state = nullptr,
                                   xsflib::rip::Limit limit = xsflib::rip::Limit::kDefault) const;
 
+    // Analyze for a stream of a level's pack (Sound::pack_stream) that plays from `pack`, the pack's file. `reads` gets
+    // the bytes of the pack that the game reads, in AddRange's form.
+    std::optional<Timing> AnalyzeStream(uint32_t id, const FileChunk& pack, xsflib::ByteRanges& reads,
+                                        Stop* stop = nullptr) const;
+
+    // The timing of sound `id`, the drive's audio streams of a level's script (Sound::drive_files), that plays from
+    // `files`, its ADP files (see MeasureDriveStream in rip/drive_streams.h). `stop` is as in Analyze.
+    std::optional<Timing> AnalyzeDriveStream(uint32_t id, std::span<const FileChunk> files, Stop* stop = nullptr) const;
+
     // The wave groups that the driver loads for the sound, for a profile with wave discovery, each (system << 16) |
     // group. The profile gives the groups of Pikmin 2's pieces that the game plays. Another sound takes the groups of
     // `systems` that hold the waves that it plays (FindWaves). The driver loads at most DriverBlock::kMaxWaves groups.
@@ -930,11 +974,11 @@ private:
 
     // Plays the sound, with the driver loading `waves` as in Analyze. The waves that the notes look up go in `found`
     // if it isn't null. For FindWaves, `lookups_sound` makes each lookup count as a sound. `stop`, `ports` and `state`
-    // are as in Analyze.
+    // are as in Analyze. `reads`, if given, gets the bytes of `file` that the game reads from the disc.
     std::optional<Timing> Play(uint32_t id, const FileChunk* file, const std::vector<uint32_t>* waves,
                                std::set<jaudio::WaveUse>* found, bool lookups_sound, Stop* stop,
                                const xsflib::psf::Variables* ports, const ntdlib::flipper::z2::PieceState* state,
-                               xsflib::rip::Limit limit) const;
+                               xsflib::rip::Limit limit, xsflib::ByteRanges* reads = nullptr) const;
 
     std::unique_ptr<Impl> impl_;
 };

@@ -4,6 +4,7 @@
 // rip/rip.h). The comment of each profile says what the game's code does for sound.
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -159,6 +160,19 @@ struct MusyXStudioParams
     uint32_t snd_activate_studio_ex = 0, snd_add_studio_input = 0, snd_remove_studio_input = 0;
     std::array<uint32_t, 2> studio_input = {}, input_volume = {};
     std::vector<std::array<uint32_t, 3>> volume_calls = {};
+
+    // The words of MUSYX_LEVEL_STREAMS, from vi_init to sam_update: the video interface, the game's frame, the OS's
+    // heaps, the set-ups of the game's streams, its SLT table's load and play, its stream manager and its services.
+    uint32_t vi_init = 0, vi_wait_for_retrace = 0, frame_retraces = 0;
+    float frame_ms = 0.0f;
+    uint32_t os_init_alloc = 0, os_create_heap = 0, os_set_current_heap = 0, game_heap_size = 0;
+    std::array<uint32_t, 5> stream_init = {};
+    uint32_t slt_load = 0, slt_slot = 0, slt_play = 0, stream_open = 0, sam_start = 0, sam_handle = 0,
+             stream_service = 0, sam_update = 0;
+
+    // The words of MUSYX_DRIVE_STREAMS, from audio_init to script_object: the game's set-up of its sound system, its
+    // messages, and the IDs of the sound system's object and of the script's object.
+    uint32_t audio_init = 0, post_message = 0, register_system = 0, sound_system = 0, script_object = 0;
 };
 
 std::vector<uint32_t> MusyXStudioParams::Words() const
@@ -174,6 +188,13 @@ std::vector<uint32_t> MusyXStudioParams::Words() const
         const std::array<uint32_t, 3> call = c < volume_calls.size() ? volume_calls[c] : std::array<uint32_t, 3>{};
         words.insert(words.end(), call.begin(), call.end());
     }
+
+    words.insert(words.end(), {vi_init, vi_wait_for_retrace, frame_retraces, std::bit_cast<uint32_t>(frame_ms),
+                               os_init_alloc, os_create_heap, os_set_current_heap, game_heap_size});
+    words.insert(words.end(), stream_init.begin(), stream_init.end());
+    words.insert(words.end(),
+                 {slt_load, slt_slot, slt_play, stream_open, sam_start, sam_handle, stream_service, sam_update});
+    words.insert(words.end(), {audio_init, post_message, register_system, sound_system, script_object});
 
     return words;
 }
@@ -315,12 +336,7 @@ const GameProfile kTalesOfSymphoniaUsa = {
     .bank_files = {"S/inst.snd"},
     .musyx_files = MusyXFiles::kTales,
     .musyx_songs = 0x801f9830,
-    .reverbs =
-        {{{.block = 0x802cc464, .coloration = 0.8f, .mix = 0.7f, .time = 3.6f, .damping = 0.6f, .pre_delay = 0.08f},
-          {.block = 0x802cc310, .coloration = 1.0f, .mix = 0.5f, .time = 1.0f, .damping = 0.8f, .pre_delay = 0.01f}}},
     .song_reverbs = 0x802108b0,
-    .other_reverb =
-        {.block = 0x802cc464, .coloration = 0.7f, .mix = 0.7f, .time = 2.5f, .damping = 0.6f, .pre_delay = 0.05f},
     .song_lists = {0x8035ac2c, 0x8035ac28},
     .section_loops = 0x802fcd24,
     .section_loop_size = 0x38,
@@ -405,8 +421,6 @@ const GameProfile kStarFoxAdventuresUsa = {
     .musyx_files = MusyXFiles::kStarFox,
     .musyx_songs = 0x802c5e80,
     .musyx_song_count = 99,
-    .reverbs =
-        {{{.block = 0x803368a0, .coloration = 0.5f, .mix = 0.9f, .time = 3.0f, .damping = 0.5f, .pre_delay = 0.033f}}},
     .song_lists = {0x803deeb4, 0x803deeb0},
     .section_loops = 0x803b2acc,
     .section_loop_size = 0x38,
@@ -519,14 +533,6 @@ const GameProfile kRogueLeaderUsa = {
         },
     // The menus play this song at 0x67 in two of their three calls (0x7FCD9A28 and 0x7FD719A8 in the game).
     .musyx_song_volumes = {{0x006e0065, 0x67}},
-    .reverbs = {{{.block = 0x800ae1e0,
-                  .coloration = 0.67f,
-                  .mix = 1.0f,
-                  .time = 2.0f,
-                  .damping = 0.2f,
-                  .pre_delay = 0.04f,
-                  .high = true,
-                  .crosstalk = 1.0f}}},
     .song_lists = {0x8009646c, 0x80096468},
     .section_loops = 0x8006aa0c,
     .section_loop_size = 0x38,
@@ -609,7 +615,6 @@ const GameProfile kColosseumUsa = {
     .musyx_file_count = 79,
     .musyx_reverb_presets = 0x145044,
     // The settings come from each sound's preset.
-    .reverbs = {{{.block = 0x80452500, .high = true}}},
     .song_lists = {0x8047af14, 0x8047af10},
     .section_loops = 0x80429aec,
     .section_loop_size = 0x38,
@@ -702,16 +707,6 @@ const GameProfile kResidentEvilUsa = {
         }
             .Words(),
     .musyx_files = MusyXFiles::kResidentEvilSnd,
-    .reverbs =
-        {{{.block = 0x8022737c,
-           .coloration = 0.5f,
-           .mix = 0.8f,
-           .time = 4.2f,
-           .damping = 0.5f,
-           .pre_delay = 0.0f,
-           .high = true,
-           .crosstalk = 0.0f},
-          {.block = 0x80227228, .coloration = 0.5f, .mix = 0.8f, .time = 0.9f, .damping = 0.5f, .pre_delay = 0.03f}}},
     .song_lists = {0x80260f3c, 0x80260f38}, // seqActiveRoot and seqPausedRoot
     .section_loops = 0x80239d84,            // in seqInstance
     .section_loop_size = 0x38,
@@ -797,22 +792,6 @@ const GameProfile kResidentEvilZeroUsa = {
     .library_per_disc = true,
     .musyx_files = MusyXFiles::kResidentEvil,
     .musyx_songs = 0x80243bcc,
-    .reverbs = {{{.block = 0x8031b1a0,
-                  .coloration = 0.5f,
-                  .mix = 0.8f,
-                  .time = 1.5f,
-                  .damping = 0.5f,
-                  .pre_delay = 0.0f,
-                  .high = true,
-                  .crosstalk = 0.0f},
-                 {.block = 0x8031b380,
-                  .coloration = 0.5f,
-                  .mix = 0.8f,
-                  .time = 1.0f,
-                  .damping = 1.0f,
-                  .pre_delay = 0.0f,
-                  .high = true,
-                  .crosstalk = 0.0f}}},
     .song_lists = {0x8037a2cc, 0x8037a2c8},
     .section_loops = 0x8033bfac,
     .section_loop_size = 0x38,
@@ -894,17 +873,6 @@ const GameProfile kPuzzleCollectionJpn = {
             .Words(),
     .musyx_files = MusyXFiles::kPuzzleCollection,
     // The settings that the menu, Dr. Mario and Panel de Pon give aux A's reverb.
-    .reverbs = {{{.block = 0x80100000,
-                  .coloration = 0.5f,
-                  .mix = 0.8f,
-                  .time = 1.5f,
-                  .damping = 0.5f,
-                  .pre_delay = 0.0f,
-                  .high = true,
-                  .crosstalk = 0.0f}}},
-    // Yoshi's Cookie's reverb.
-    .other_reverb =
-        {.block = 0x80100000, .coloration = 0.5f, .mix = 1.0f, .time = 1.6f, .damping = 1.0f, .pre_delay = 0.02f},
     .standard_reverb = {0x80035594, 0x800355f0}, // sndAuxCallbackReverbSTD and sndAuxCallbackPrepareReverbSTD
     .musyx_voice_limits = 0x8020ff10,            // in the state that sndInit (0x80031A98) sets up
     .song_lists = {0x8022d6fc, 0x8022d6f8},
@@ -1050,15 +1018,6 @@ const GameProfile kPaperMarioUsa = {
         }
             .Words(),
     .musyx_files = MusyXFiles::kPaperMario,
-    .musyx_writes = {{0x803e17ec, 10}, {0x803e17f0, 0}, {0x803e17f4, 500}},
-    .reverbs = {{{.block = 0x803e194c,
-                  .coloration = 0.0f,
-                  .mix = 0.8f,
-                  .time = 3.0f,
-                  .damping = 0.3f,
-                  .pre_delay = 0.1f,
-                  .high = true,
-                  .crosstalk = 0.0f}}},
     .song_lists = {0x8041ee5c, 0x8041ee58},
     .section_loops = 0x803ed2fc,
     .section_loop_size = 0x38,
@@ -1302,15 +1261,6 @@ const GameProfile kNdDemoDisc = {
     .musyx_files = MusyXFiles::kNdDemo,
     .musyx_songs = 0x80065394,
     .musyx_song_count = 9,
-    .musyx_writes = {{0x8006d460, 15}, {0x8006d464, 0}, {0x8006d468, 500}},
-    .reverbs = {{{.block = 0x8006d1f0,
-                  .coloration = 0.9f,
-                  .mix = 0.5f,
-                  .time = 5.0f,
-                  .damping = 0.6f,
-                  .pre_delay = 0.1f,
-                  .high = true,
-                  .crosstalk = 0.0f}}},
     .song_lists = {0x800a91ac, 0x800a91a8},
     .section_loops = 0x80083f62,
     .section_loop_size = 0x2c,
@@ -1326,8 +1276,10 @@ const GameProfile kNdDemoDisc = {
 // Geist (USA, disc version 0). Its sound library is MusyX 2.0, the build of Metroid Prime 2's, under n-Space's sound
 // engine. The game plays its songs on studio 1 and its effects on studio 2. One sample file, Fear.samp, contains every
 // sample of the game, more than fits in main memory. The game hands MusyX the samples a chunk at a time, through
-// MusyX's upload callback. A rip does the same through driver/musyx_studios.c. The menu's music and the cutscenes'
-// music are streams. A rip leaves them out.
+// MusyX's upload callback. A rip does the same through driver/musyx_studios.c. The music of the cutscenes is a stream
+// in each level's pack. A rip plays each one through the game's code (rip/streams.h). The menu's music is the disc
+// drive's audio stream (DTK) of two ADP files, an intro and a loop. A rip plays them through the game's code too
+// (rip/drive_streams.h).
 //
 // The game's start-up (0x8000B034) calls DVDInit (0x8000B064), initialises the ARAM with a stack of 10 entries at
 // 0x803CFFBC (0x8000B07C) and its queue. The game's sound set-up (0x801719BC) starts the audio interface (0x80171AD8),
@@ -1346,6 +1298,34 @@ const GameProfile kNdDemoDisc = {
 // the default options (0x8016F950): it removes each studio's input, writes the option's volume into the input's first
 // byte, and adds the input again. Studio 1's input takes the music's 64 and studio 2's the effects' 85. Logged Dolphin
 // runs of the game to its first level show each of these calls with its arguments.
+//
+// The streams of the cutscenes. The set-ups at 0x8003BEF0 (the reader of the disc's streams), 0x8016ACA4 (the SLT
+// tables), 0x800E0858 and 0x800E0808 (the manager of the A streams and its two rings of 0x4000 bytes) and 0x80081608
+// (the queue of the R streams) clear their state. 0x8016BCC0 loads a level's SLT table into the slot at 0x8046E3E8.
+// 0x8016B2BC plays or preloads the stream of a request. VNSPreloadRTA sets the flag 0x80 of the request. A preload
+// opens the pack twice and reads the first sectors of each part. The start of a preloaded cutscene calls the open at
+// 0x8003C48C with the flag 0x10. That open ends the preload. The cutscene's start then plays the A stream through
+// 0x800E05E0 and the R streams. The R streams move the level's objects. A rip leaves the R streams out. Their start
+// requires the level's objects. Each frame, the game calls the reader 0x8003BAD0 and the manager's update 0x800E073C
+// with the frame's time in ms in f1: 16.0 in the game's fixed step (0x80086E5C). At the end of the data, the update
+// frees MusyX's streams and sets the handle at 0x804D2C14 to -1. The game's code allocates its buffers from the OS's
+// current heap (0x8009D768). The game's start-up creates that heap. A rip creates one of 1 MB. The set-up of MusyX's
+// streams (0x8016E314) reads their volume at 0x804D2FCC. The default options set it to 85 (0x8016F950). A retail run of
+// the intro of 01A_X in Dolphin 2609a logged that set-up and the calls of sndStreamAllocEx: priority 0xFF, buffers of
+// 0x1B90 bytes, 32,000 Hz, volume 0x55, and the pans 0 and 0x7F. A rip makes the same calls with the same arguments.
+// The death of the player plays two streams from the game's code, without a script (0x802DD3B0, 0x802DD5C0).
+//
+// The menu's music. The menu's script (mainmenu/mainmenu.OLC) sends the sound system its messages through 0x800265D4,
+// whose table of systems is at 0x803DDEB8. The sound system's set-up (0x8007D340) registers the system 0x23 with its
+// handler 0x8007D448 and calls 0x800E03BC: DTKInit, DTKSetVolume(70, 70), no repeat and an empty pool of tracks. At the
+// menu's start, the script stops the tracks, removes them all, adds the intro with the event 0xBD6D3BC2 and the loop
+// without an event (0x2403, 0x800E01FC), and plays them. libdtk calls the game's handler of a track's end (0x800E051C).
+// The handler sends the event to the script's object (0x8007CED4, message 0x240E). The script's object in a logged run
+// of the menu in Dolphin 2609a was 0x4E000000. Its case of the intro's end starts a timer of 500 ms. The timer's case
+// removes the intro (0x2404) and repeats the loop alone (0x240B). libdtk refuses the removal while the intro plays. The
+// driver counts the timer in video fields. The script's other calls preload and play the attract cutscene's stream from
+// the menu's pack. The menu's minis leave that stream out. It is a copy of a stream of 01A_X, and the rip has it as
+// 01A_X-06.
 //
 // The disc's library has DVDReadAsyncPrio. The length analysis reads the first of MusyX's song instances, at
 // 0x804AB5C0. The instance's 16 sections start 0x1508 bytes in, 0x38 bytes apart. Each section contains a count of
@@ -1411,12 +1391,38 @@ const GameProfile kGeistUsa = {
             .studio_input = {0x804d2fec, 0x804d2ff0},
             .input_volume = {64, 85}, // the options' music and effects
             .volume_calls = {{127, 0, 0xff}, {127, 32, 0xfd}, {127, 32, 0xfe}},
+            .vi_init = 0x80318590,
+            .vi_wait_for_retrace = 0x80318a40,
+            .frame_retraces = 1,
+            .frame_ms = 16.0f, // the game's frame time in its fixed step (0x80086E5C)
+            .os_init_alloc = 0x8030eaa0,
+            .os_create_heap = 0x8030eb10,
+            .os_set_current_heap = 0x8030ea90,
+            .game_heap_size = 0x100000,
+            .stream_init = {0x8003bef0, 0x8016aca4, 0x800e0858, 0x800e0808, 0x80081608},
+            .slt_load = 0x8016bcc0,
+            .slt_slot = 0x8046e3e8,
+            .slt_play = 0x8016b2bc,
+            .stream_open = 0x8003c48c,
+            .sam_start = 0x800e05e0,
+            .sam_handle = 0x804d2c14,
+            .stream_service = 0x8003bad0,
+            .sam_update = 0x800e073c,
+            .audio_init = 0x8007d340,
+            .post_message = 0x800265d4,
+            .register_system = 0x80026660,
+            .sound_system = 0x23000000,
+            .script_object = 0x4e000000,
         }
             .Words(),
     .musyx_files = MusyXFiles::kGeist,
     .musyx_levels = 0x803a466c,
     .musyx_song_studio = 1,   // 0x80171768
     .musyx_effect_studio = 2, // 0x80175714
+    .musyx_level_streams = true,
+    .musyx_stream_writes = {{0x804d2fcc, 85}},      // the options' volume of the streams (0x8016F950)
+    .musyx_code_streams = {0x3bf55545, 0x7b96f5ac}, // the player's deaths (0x802DD3B0, 0x802DD5C0)
+    .musyx_drive_streams = true,
     .song_lists = {0x804d5c94, 0x804d5c90},
     .section_loops = 0x804acafc,
     .section_loop_size = 0x38,

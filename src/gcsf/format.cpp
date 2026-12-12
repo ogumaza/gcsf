@@ -61,7 +61,7 @@ std::optional<std::string> ProcessDescriptor::Check() const
         return err;
     }
 
-    return CheckDescriptorFlags("process", flags, kFlagDspRequired);
+    return CheckDescriptorFlags("process", flags, kFlagDspRequired, kFlagDriveStream);
 }
 
 std::optional<xsflib::psf::Variables> PortList::Parse(std::string_view tag)

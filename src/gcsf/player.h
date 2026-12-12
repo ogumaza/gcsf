@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -44,8 +45,8 @@ public:
     struct SourceSnapshot;
     using Snapshot = xsflib::player::Snapshot<SourceSnapshot>;
 
-    // The rate players report, the audio interface's DMA rate rounded down: 32,028 Hz.
-    static constexpr int kSampleRate = kPlayerSampleRate;
+    // The rate depends on the set (SampleRate).
+    static constexpr int kSampleRate = 0;
 
     // A rip's length tags count from the first sound: the first sample that isn't 0.
     static constexpr xsflib::player::LengthOrigin kLengthOrigin = xsflib::player::LengthOrigin::kFirstSound;
@@ -55,6 +56,10 @@ public:
 
     // Loading, Start, Render, the state, the error, the tags, LengthMs, FadeMs, Volume, Save and Restore come from
     // PlayerBase.
+
+    // The rate that the player reports: kDriveStreamSampleRate for a set that plays the drive's audio stream, and
+    // kPlayerSampleRate for any other.
+    int SampleRate() const;
 
     // The status word of the game's driver, such as xsflib::player::kDriverPlaying, or kDriverFailed with the failed
     // step. After a failed Start, the word is the one that the driver last wrote. Before Start, it's kDriverPlaying.
@@ -73,6 +78,17 @@ public:
     {
         prepare_game_ = std::move(prepare);
     }
+
+    // A tool that follows the game's reads of the disc, such as the ripper's check of a stream's sectors, sets `watch`
+    // before a start. The player then calls it with the byte offset and the size of each read of the disc.
+    void WatchDiscReads(std::function<void(uint64_t offset, std::size_t size)> watch)
+    {
+        watch_reads_ = std::move(watch);
+    }
+
+    // The byte of the disc at which the set's file at `path` starts, or nothing before Start or for a path that no file
+    // has.
+    std::optional<uint64_t> DiscFileOffset(const std::string& path) const;
 
 private:
     friend class xsflib::player::PlayerBase<Player, LoadedSet>;
@@ -114,9 +130,13 @@ private:
     bool CanRestore(const SourceSnapshot* source) const;
     void RestoreSource(const SourceSnapshot& source);
 
+    class WatchedDisc;
+
     std::unique_ptr<ntdlib::flipper::FileDisc> disc_; // declared before the system that reads it
+    std::unique_ptr<WatchedDisc> watched_disc_;       // the disc that the system reads, through watch_reads_
     std::unique_ptr<gc::System> system_;
     std::function<void(gc::System&)> prepare_game_;
+    std::function<void(uint64_t, std::size_t)> watch_reads_;
     std::vector<int16_t> output_; // the samples that the emulation has produced, two per frame
 };
 

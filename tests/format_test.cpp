@@ -118,14 +118,21 @@ static void TestLoadSet()
 
     XSFLIB_CHECK(LoadSet("dir/v2.gcsflib", reader, set).has_value());
 
-    // Or flags other than bit 0 alone.
-    for (const uint32_t flags : {0u, 3u, 0x80000001u})
+    // Or flags without bit 0, or with a bit other than bits 0 and 1. Bit 1, the drive's audio stream, is optional.
+    for (const uint32_t flags : {0u, 2u, 5u, 0x80000001u})
     {
         ProcessDescriptor odd;
         odd.flags = flags;
         fs["dir/flags.gcsflib"] = WritePsf(kPsfVersionGcsf, odd.Serialize(), {}, {});
         XSFLIB_CHECK(LoadSet("dir/flags.gcsflib", reader, set).has_value());
     }
+
+    ProcessDescriptor stream;
+    stream.flags = kFlagDspRequired | kFlagDriveStream;
+    fs["dir/stream.gcsflib"] = WritePsf(kPsfVersionGcsf, stream.Serialize(), {}, {});
+
+    XSFLIB_CHECK(!LoadSet("dir/stream.gcsflib", reader, set));
+    XSFLIB_CHECK(set.descriptor && set.descriptor->flags == 3);
 
     // A driver block of version 1 plays. A block of another version doesn't. Neither does a block whose version a
     // .minigcsf patches to another. Like the rest of the GameCube's memory, the block's words are big-endian.

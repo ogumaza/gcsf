@@ -11,6 +11,8 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
+#include <vector>
 
 #include "ntdlib/dsp/dsp.h"
 #include "ntdlib/flipper/audio_interface.h"
@@ -38,8 +40,8 @@ using DspInterface = ntdlib::flipper::DspInterface<MainMemory>;
 using Exi = ntdlib::flipper::Exi<MainMemory>;
 
 // The registers that System models itself. A snapshot of the system copies them (see System::Save). The base class
-// holds the blocks that the GameCube shares with the Wii. SystemRegisters gives it the GameCube's rates for the audio
-// interface and adds the video interface's fields.
+// contains the blocks that the GameCube shares with the Wii. SystemRegisters gives it the GameCube's rates for the
+// audio interface and adds the audio interface's stream input and the video interface's fields.
 class SystemRegisters : public ntdlib::flipper::SharedRegisters
 {
 public:
@@ -48,8 +50,9 @@ public:
     }
 
 protected:
-    uint64_t vi_next_field_ = 0; // the CPU cycle of the video interface's next field
-    uint32_t vi_fields_ = 0;     // the fields so far
+    ntdlib::flipper::AudioStreamInput stream_; // the drive's audio stream into the audio interface
+    uint64_t vi_next_field_ = 0;               // the CPU cycle of the video interface's next field
+    uint32_t vi_fields_ = 0;                   // the fields so far
 };
 
 class System final : public ntdlib::flipper::MachineBase<System>, private SystemRegisters
@@ -71,8 +74,8 @@ public:
     explicit System(Disc& disc);
 
     // Puts the system, with the game's code in memory, in the state in which the apploader starts the game at `entry`.
-    // That covers the OS globals, the disc's file system table and the CPU's registers. Throws std::runtime_error if
-    // the disc's header or file system table can't be read.
+    // That covers the OS globals, the disc's file system table, the CPU's registers and the drive's audio streaming.
+    // Throws std::runtime_error if the disc's header or file system table can't be read.
     void Start(uint32_t entry);
 
     // Takes a snapshot between runs, and restores one. A snapshot shares its unchanged memory pages with `previous`.
@@ -100,12 +103,26 @@ public:
         return dsp_interface_;
     }
 
+    // Whether the audio interface keeps the drive's stream for MixAudio. Off by default: the stream's frames are taken
+    // and dropped.
+    void SetStreamMixing(bool mixing)
+    {
+        stream_.SetMixing(mixing);
+    }
+
+    // The output at 48 kHz for the AI DMA's `block` that the DSP interface passes to on_audio: the block mixed with
+    // the drive's stream (see ntdlib::flipper::AudioStreamInput::MixBlock). Called only from on_audio.
+    void MixAudio(std::span<const uint8_t, 32> block, std::vector<int16_t>& out);
+
     // ppc::Bus. MachineBase provides RamPage.
     bool ReadIo(ntdlib::PAddr address, int size, uint32_t& value) override;
     bool WriteIo(ntdlib::PAddr address, int size, uint32_t value) override;
 
 private:
     friend class ntdlib::flipper::MachineBase<System>;
+
+    // Whether `offset` from 0x0C000000 is in the audio interface's block.
+    static bool InAudioInterface(uint32_t offset);
 
     // The interrupt causes of the processor interface (physical 0x0C003000).
     uint32_t InterruptCauses() const;

@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.20)
 # Shared version for gcsfrip, gcsfplay, the foobar2000 component, the XMPlay plugin, Windows file properties and macOS
 # bundles (xsflib_add_version below). For a release, update it here and add notes in docs/release-notes/.
-project(gcsf VERSION 1.14.0 LANGUAGES C CXX)
+project(gcsf VERSION 1.15.0 LANGUAGES C CXX)
 
 # xsflib, a library for players and rippers of the PSF family, is the submodule externals/xsflib. Its
 # XsflibProject.cmake sets what a project built on it starts with: C++20, a release build by default, the static C
@@ -62,6 +62,8 @@ target_compile_options(gcsf_player PRIVATE ${GCSF_WARNINGS})
 
 # The ripper: the game profiles, the sets and the length analysis.
 add_library(gcsf_rip STATIC
+    src/rip/drive_streams.cpp
+    src/rip/drive_streams.h
     src/rip/driver_animal_crossing_blob.h
     src/rip/driver_collectors_edition_blob.h
     src/rip/driver_colosseum_bonus_blob.h
@@ -108,9 +110,11 @@ add_library(gcsf_rip STATIC
     src/rip/rip.h
     src/rip/sound_libraries.h
     src/rip/sound_list.cpp
+    src/rip/streams.cpp
+    src/rip/streams.h
 )
 target_link_libraries(gcsf_rip PUBLIC gcsf_player ntdlib::common ntdlib::musyx_catalogue ntdlib::disc_containers
-                                       ntdlib::jaudio ntdlib::musyx ntdlib::red xsflib::rip)
+                                       ntdlib::jaudio ntdlib::musyx ntdlib::nspace_sdf ntdlib::red xsflib::rip)
 target_compile_options(gcsf_rip PRIVATE ${GCSF_WARNINGS})
 
 add_executable(gcsfplay src/cli/gcsfplay.cpp)
@@ -157,6 +161,7 @@ if (GCSF_TESTS)
     enable_testing()
 
     # The unit tests: gcsf_<name>_test from tests/<name>_test.cpp, registered as gcsf_<name>.
+    xsflib_add_project_test(gcsf drive_stream gcsf_gc)
     xsflib_add_project_test(gcsf format gcsf_format)
     xsflib_add_project_test(gcsf mini gcsf_rip)
     xsflib_add_project_test(gcsf musyx gcsf_rip)

@@ -2,7 +2,8 @@
 
 // Tests of how a MusyX song's tracks loop (rip::SectionsOf), with made-up SNG files: songs without sections, songs in
 // sections, and damaged songs. Then a test of the catalogue's file (rip::CatalogueFile) with an effect's controllers.
-// The last test checks the file sets and the songs that some sounds of a made-up catalogue use (rip::FilesInUse).
+// The next test checks the file sets and the songs that some sounds of a made-up catalogue use (rip::FilesInUse). The
+// last one checks the programs of the drive's audio streams of a made-up menu's script (rip::DriveStreamPrograms).
 
 #include <algorithm>
 #include <cstddef>
@@ -10,9 +11,11 @@
 #include <string>
 #include <vector>
 
+#include "ntdlib/musyx/geist_levels.h"
 #include "xsflib/bytes.h"
 #include "xsflib/testing/check.h"
 
+#include "rip/drive_streams.h"
 #include "rip/musyx_catalogue.h"
 
 using namespace gcsf;
@@ -193,7 +196,13 @@ void TestFilesInUse()
     other.groups = {{6, 2}};
     catalogue.entries.push_back(other);
 
-    const std::vector<uint32_t> kSounds = {0, 1, 7};
+    // A drive stream's number names its program, not a song.
+    rip::MusyXCatalogue::Entry drive;
+    drive.kind = rip::MusyXCatalogue::Kind::kDriveStream;
+    drive.song = 1;
+    catalogue.entries.push_back(drive);
+
+    const std::vector<uint32_t> kSounds = {0, 1, 3, 7};
 
     const rip::MusyXFilesInUse use = rip::FilesInUse(catalogue, kSounds);
     const rip::MusyXFilesInUse none = rip::FilesInUse(catalogue, {});
@@ -201,6 +210,97 @@ void TestFilesInUse()
     Check(use.sets == std::vector<bool>{true, true, false, true}, "the sounds use the sets of their groups");
     Check(use.songs == std::vector<bool>{false, false, true}, "the sounds use their songs' files");
     Check(none.sets == std::vector<bool>(4) && none.songs == std::vector<bool>(3), "no sounds use no files");
+}
+
+// The calls of a made-up menu's script, as ReadStreamCalls gives them: the start (0x2170BB9E) preloads a stream of the
+// pack, stops the tracks, removes them, adds an intro with an event and a loop without one, plays them, and starts a
+// timer whose case the script doesn't have. The intro's end (0xBD6D3BC2) starts a timer. The timer's case (0x36C759A6)
+// removes the intro and repeats the loop.
+std::vector<ntdlib::musyx::StreamCall> MenuCalls()
+{
+    using Kind = ntdlib::musyx::StreamCall::Kind;
+    constexpr uint32_t kStart = 0x2170BB9E, kIntroEnd = 0xBD6D3BC2, kTimer = 0x36C759A6;
+    const std::string kIntro = "P:\\Music\\menuIntro.wav", kLoop = "P:\\Music\\menuLoop.wav";
+    return {
+        {.kind = Kind::kPreloadRta, .message = kStart, .id = 0x680E2E3A},
+        {.kind = Kind::kStopStreamingAudio, .message = kStart},
+        {.kind = Kind::kRemoveAllAudioStreams, .message = kStart},
+        {.kind = Kind::kAddAudioStream, .message = kStart, .path = kIntro, .event = kIntroEnd},
+        {.kind = Kind::kAddAudioStream, .message = kStart, .path = kLoop, .event = 0},
+        {.kind = Kind::kPlayStreamingAudio, .message = kStart},
+        {.kind = Kind::kCreateTimer, .message = kStart, .event = 0x23BD2B, .milliseconds = 500},
+        {.kind = Kind::kCreateTimer, .message = kIntroEnd, .event = kTimer, .milliseconds = 500},
+        {.kind = Kind::kRemoveAudioStream, .message = kTimer, .path = kIntro},
+        {.kind = Kind::kRepeatOne, .message = kTimer},
+        {.kind = Kind::kStopStreamingAudio, .message = 0xE5200BBF},
+    };
+}
+
+// The first `count` words of a program's file.
+std::vector<uint32_t> ProgramWords(const std::vector<uint8_t>& file, std::size_t count)
+{
+    std::vector<uint32_t> words;
+    for (std::size_t i = 0; i < count && i * 4 + 4 <= file.size(); i++)
+    {
+        words.push_back(xsflib::LoadBe32(file.data() + i * 4));
+    }
+
+    return words;
+}
+
+// The text of a program's file from `at` to its first zero.
+std::string TextAt(const std::vector<uint8_t>& file, std::size_t at)
+{
+    std::string text;
+    while (at < file.size() && file[at] != 0)
+    {
+        text += static_cast<char>(file[at++]);
+    }
+
+    return text;
+}
+
+// The menu's programs: the intro, then the loop, with the steps and the paths that the driver reads
+// (play_drive_stream in driver/musyx.c).
+void TestDrivePrograms()
+{
+    const std::vector<ntdlib::musyx::StreamCall> calls = MenuCalls();
+    const std::vector<rip::DriveStreamProgram> programs = rip::DriveStreamPrograms(calls);
+    if (!Check(programs.size() == 2, "two programs"))
+    {
+        return;
+    }
+
+    constexpr uint32_t kStart = 0x2170BB9E, kIntroEnd = 0xBD6D3BC2, kTimer = 0x36C759A6;
+    const rip::DriveStreamProgram& intro = programs[0];
+    const uint32_t intro_path = 8 + 8 * 16;
+    const uint32_t loop_path = intro_path + static_cast<uint32_t>(std::string("P:\\Music\\menuIntro.wav").size()) + 1;
+    Check(intro.label == "menuIntro" &&
+              intro.tracks == std::vector<std::string>{"P:\\Music\\menuIntro.wav", "P:\\Music\\menuLoop.wav"},
+          "the intro's label and tracks");
+    Check(ProgramWords(intro.file, 2 + 8 * 4) ==
+              std::vector<uint32_t>{8,      kStart, kStart, 0x2407,     0,         0,      kStart, 0x2405,    0,
+                                    0,      kStart, 0x2403, intro_path, kIntroEnd, kStart, 0x2403, loop_path, 0,
+                                    kStart, 0x2406, 0,      0,          kIntroEnd, 0,      500,    kTimer,    kTimer,
+                                    0x2404, 2,      0,      kTimer,     0x240B,    0,      0},
+          "the intro's steps: the start, the intro's end, then the timer's case that removes step 2's track");
+    Check(TextAt(intro.file, intro_path) == "P:\\Music\\menuIntro.wav" &&
+              TextAt(intro.file, loop_path) == "P:\\Music\\menuLoop.wav" && intro.file.size() % 4 == 0,
+          "the intro's paths");
+
+    const rip::DriveStreamProgram& loop = programs[1];
+    const uint32_t only_path = 8 + 5 * 16;
+    Check(loop.label == "menuLoop" && loop.tracks == std::vector<std::string>{"P:\\Music\\menuLoop.wav"},
+          "the loop's label and track");
+    Check(ProgramWords(loop.file, 2 + 5 * 4) ==
+              std::vector<uint32_t>{5,      kStart,    kStart, 0x2407, 0,      0, kStart, 0x2405, 0,      0, kStart,
+                                    0x2403, only_path, 0,      kStart, 0x240B, 0, 0,      kStart, 0x2406, 0, 0},
+          "the loop's steps: the start without the intro, with the repeat before the play");
+    Check(TextAt(loop.file, only_path) == "P:\\Music\\menuLoop.wav", "the loop's path");
+
+    // A script without tracks has no program.
+    const std::vector<ntdlib::musyx::StreamCall> none(calls.begin(), calls.begin() + 1);
+    Check(rip::DriveStreamPrograms(none).empty(), "no program without tracks");
 }
 
 } // namespace
@@ -213,6 +313,7 @@ int main()
     TestControllers();
     TestSongControllers();
     TestFilesInUse();
+    TestDrivePrograms();
 
     return xsflib::testing::Summary("musyx");
 }

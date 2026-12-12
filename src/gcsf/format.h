@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "xsflib/psf/descriptor.h"
 #include "xsflib/psf/program.h"
 #include "xsflib/psf/psf.h"
 #include "xsflib/psf/set.h"
@@ -24,8 +25,14 @@ constexpr uint8_t kPsfVersionGcsf = 0x2a;
 // `length` and `fade` tags count at it (docs/gcsf.md, "Tags").
 constexpr int kPlayerSampleRate = 32'028;
 
-// Descriptor flags. Version 1 requires bit 0 (DSP required) and rejects all other bits.
+// The rate that players report for a set that plays the drive's audio stream: the audio interface's output rate with
+// the stream, 108 MHz / 2,248 = 48,042.7 Hz, rounded down.
+constexpr int kDriveStreamSampleRate = 48'042;
+
+// Descriptor flags. Version 1 requires bit 0 (DSP required). Bit 1 (the drive's audio stream) is optional: a set with
+// it plays the drive's stream mixed with the DSP's output, at kDriveStreamSampleRate. Every other bit is rejected.
 constexpr uint32_t kFlagDspRequired = 1;
+constexpr uint32_t kFlagDriveStream = xsflib::psf::kDescriptorFlagDriveStreamRequired;
 
 // The PSF container's parts that GCSF's code uses. xsflib::psf holds them.
 using xsflib::psf::FileReader;

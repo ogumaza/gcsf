@@ -14,11 +14,13 @@
 
 #include "ntdlib/flipper/z2_params.h"
 #include "ntdlib/jaudio/wave_system.h"
+#include "xsflib/byte_ranges.h"
 #include "xsflib/psf/psf.h"
 #include "xsflib/rip/length.h"
 
 #include "gcsf/player.h"
 #include "rip/analysis.h"
+#include "rip/drive_streams.h"
 #include "rip/rip.h"
 #include "rip/sound_libraries.h"
 
@@ -117,6 +119,30 @@ std::optional<Timing> LengthAnalyzer::Analyze(uint32_t id, const FileChunk* file
     return timing;
 }
 
+std::optional<Timing> LengthAnalyzer::AnalyzeStream(uint32_t id, const FileChunk& pack, xsflib::ByteRanges& reads,
+                                                    Stop* stop) const
+{
+    return Play(id, &pack, nullptr, nullptr, false, stop, nullptr, nullptr, xsflib::rip::Limit::kDefault, &reads);
+}
+
+std::optional<Timing> LengthAnalyzer::AnalyzeDriveStream(uint32_t id, std::span<const FileChunk> files,
+                                                         Stop* stop) const
+{
+    Player player;
+    if (!player.Load(DriveStreamSet(impl_->library, id, files)))
+    {
+        return std::nullopt;
+    }
+
+    std::vector<std::string> paths;
+    for (const FileChunk& file : files)
+    {
+        paths.push_back(file.path);
+    }
+
+    return MeasureDriveStream(player, paths, stop);
+}
+
 std::optional<std::vector<jaudio::WaveUse>> LengthAnalyzer::FindWaves(
     uint32_t id, const FileChunk* file, const xsflib::psf::Variables* ports,
     const ntdlib::flipper::z2::PieceState* state) const
@@ -170,12 +196,28 @@ std::optional<std::vector<uint32_t>> LengthAnalyzer::FindWaveGroups(
 std::optional<Timing> LengthAnalyzer::Play(uint32_t id, const FileChunk* file, const std::vector<uint32_t>* waves,
                                            std::set<jaudio::WaveUse>* found, bool lookups_sound, Stop* stop,
                                            const xsflib::psf::Variables* ports,
-                                           const ntdlib::flipper::z2::PieceState* state, xsflib::rip::Limit limit) const
+                                           const ntdlib::flipper::z2::PieceState* state, xsflib::rip::Limit limit,
+                                           xsflib::ByteRanges* reads) const
 {
     Player player;
     if (!player.Load(SoundSet(impl_->library, id, file, waves, ports, state)))
     {
         return std::nullopt;
+    }
+
+    // The reads of `file` on the disc that the player builds from the set.
+    if (reads && file)
+    {
+        const std::size_t size = file->data.size();
+        player.WatchDiscReads(
+            [&player, reads, file, size](uint64_t offset, std::size_t bytes)
+            {
+                if (const std::optional<uint64_t> origin = player.DiscFileOffset(file->path))
+                {
+                    xsflib::AddFileRead(*reads, static_cast<uint32_t>(offset), static_cast<uint32_t>(bytes),
+                                        static_cast<uint32_t>(*origin), static_cast<uint32_t>(size));
+                }
+            });
     }
 
     // The timing of a sound that stops before it makes a sound, with the error and whether it was the refusal.

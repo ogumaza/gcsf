@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <regex>
 #include <span>
@@ -43,6 +44,7 @@
 #include "ntdlib/disc/game.h"
 #include "ntdlib/jaudio/wave_system.h"
 #include "xsflib/binary.h"
+#include "xsflib/byte_ranges.h"
 #include "xsflib/cli/length_analysis.h"
 #include "xsflib/cli/rip.h"
 #include "xsflib/files.h"
@@ -53,6 +55,7 @@
 
 #include "gcsf/format.h"
 #include "rip/rip.h"
+#include "rip/streams.h"
 
 using namespace gcsf;
 namespace fs = std::filesystem;
@@ -67,7 +70,8 @@ constexpr char kUsage[] =
     "input and has the input's name with \"_gcsf\" added. An input is a GameCube disc image (ISO,\n"
     "NKit, RVZ, WIA, GCZ, CISO or WDF) or an extracted disc. A game requires a driver profile.\n"
     "You can also drop files on the program. Sounds that make no sound are listed and skipped.\n"
-    "Sequences that no sound of the game plays are ripped as music too. Streams are left out.\n"
+    "Sequences that no sound of the game plays are ripped as music too. Streams are left out,\n"
+    "except the music of Geist's cutscenes and menu.\n"
     "\n"
     "options:\n"
     "  -o, --output DIR     put the rips in DIR\n"
@@ -111,6 +115,16 @@ struct Job
     ntdlib::flipper::z2::PieceState piece_state; // the state that the driver gives a piece (rip::Sound::piece_state)
     bool music = false; // music (rip::Sound::music): its length analysis runs to the long limit
 
+    // A stream of a level's pack (rip::Sound::pack_stream), and the bytes of the pack that its .minigcsf keeps
+    // (TrimStreamPacks). An error of the check of those bytes fails the rip.
+    std::optional<rip::PackStream> stream;
+    xsflib::ByteRanges kept;
+    std::string stream_error;
+
+    // The drive's audio streams of a level's script: the paths on the disc of its ADP files (rip::Sound::drive_files).
+    // Its .minigcsf contains them whole.
+    std::vector<std::string> drive_files;
+
     // The seconds that the search for the sound's waves took, or infinity if no search played the sound
     // (FindWaveGroups). The length analysis starts the sounds whose search took longest first.
     double search_seconds = std::numeric_limits<double>::infinity();
@@ -139,6 +153,10 @@ struct GameLibrary
     std::vector<jaudio::WaveSystem> systems;
 };
 
+// The files on the disc that the jobs' .minigcsf files contain, by their paths on the disc: the packs of the streams
+// (rip::Sound::pack_stream) and the ADP files of the drive's audio streams (rip::Sound::drive_files).
+using Packs = std::map<std::string, std::vector<uint8_t>>;
+
 // A game's ID for messages, with \xNN for each byte outside printable ASCII. The NDDEMO disc's ID holds a NUL.
 std::string PrintableId(std::string_view id)
 {
@@ -161,8 +179,9 @@ std::string PrintableId(std::string_view id)
 }
 
 // Prints the game's sounds, one per line, with their IDs and whether each is music or a stream, then the sequences
-// that no sound plays. A stream that plays as music shows as a stream: a rip leaves it out. Only a game with a driver
-// profile gets here: the profile names the archive that lists the sounds.
+// that no sound plays. A stream that plays as music shows as a stream: a rip leaves it out. A stream of a level's pack
+// is music. Its line names the other places that contain the same stream, and says if nothing plays it. Only a game
+// with a driver profile gets here: the profile names the archive that lists the sounds.
 void PrintSounds(const disc::GameFiles& game, const std::vector<rip::Sound>& sounds,
                  const std::vector<rip::UnplayedSequence>& unplayed)
 {
@@ -171,8 +190,25 @@ void PrintSounds(const disc::GameFiles& game, const std::vector<rip::Sound>& sou
     for (std::size_t i = 0; i < sounds.size(); i++)
     {
         const char* kind = sounds[i].stream ? "stream" : sounds[i].music ? "music" : "";
-        std::printf("%04u  %08X  %-6s  %s\n", static_cast<unsigned>(numbers[i]), static_cast<unsigned>(sounds[i].id),
-                    kind, sounds[i].label.c_str());
+        std::string notes;
+        if (const std::optional<rip::PackStream>& place = sounds[i].pack_stream)
+        {
+            for (std::size_t c = 0; c < place->copies.size(); c++)
+            {
+                notes += (c == 0 ? "  (also " : ", ") + place->copies[c] + (c + 1 == place->copies.size() ? ")" : "");
+            }
+
+            notes += place->played ? "" : "  (nothing plays it)";
+        }
+
+        for (std::size_t f = 0; f < sounds[i].drive_files.size(); f++)
+        {
+            notes += (f == 0 ? "  (the drive streams " : ", ") + sounds[i].drive_files[f] +
+                     (f + 1 == sounds[i].drive_files.size() ? ")" : "");
+        }
+
+        std::printf("%04u  %08X  %-6s  %s%s\n", static_cast<unsigned>(numbers[i]), static_cast<unsigned>(sounds[i].id),
+                    kind, sounds[i].label.c_str(), notes.c_str());
     }
 
     const std::size_t first_unplayed = numbers.empty() ? 0 : numbers.back() + 1;
@@ -338,7 +374,8 @@ bool OpenSoundFiles(disc::GameFiles& game, const rip::GameProfile& profile, cons
 }
 
 // The jobs of the sounds that --only and --bgm pick, then of the sequences that no sound plays. Those are music.
-// Streams are left out. A sequence's job takes its copy of the start-up archive from `unplayed`.
+// Streamed sounds (Sound::stream) are left out. The streams of a level's pack (Sound::pack_stream) are ripped. A
+// sequence's job takes its copy of the start-up archive from `unplayed`.
 std::vector<Job> PickJobs(const std::vector<rip::Sound>& sounds, std::vector<rip::UnplayedSequence>& unplayed,
                           const rip::GameProfile& profile, const Options& o)
 {
@@ -360,7 +397,9 @@ std::vector<Job> PickJobs(const std::vector<rip::Sound>& sounds, std::vector<rip
                             .label = sounds[i].label,
                             .ports = sounds[i].ports,
                             .piece_state = sounds[i].piece_state,
-                            .music = sounds[i].music});
+                            .music = sounds[i].music,
+                            .stream = sounds[i].pack_stream,
+                            .drive_files = sounds[i].drive_files});
         }
     }
 
@@ -450,19 +489,144 @@ std::optional<GameLibrary> BuildGameLibrary(const disc::GameFiles& game, const r
     return library;
 }
 
+// Reads the packs of the jobs' streams and the ADP files of their drive streams. Returns nothing after an error
+// message.
+std::optional<Packs> ReadPacks(const disc::GameFiles& game, const std::vector<Job>& jobs)
+{
+    Packs packs;
+    for (const Job& job : jobs)
+    {
+        std::vector<std::string> paths = job.drive_files;
+        if (job.stream)
+        {
+            paths.push_back(job.stream->pack);
+        }
+
+        for (const std::string& path : paths)
+        {
+            if (packs.contains(path))
+            {
+                continue;
+            }
+
+            try
+            {
+                packs[path] = disc::ReadGameFile(game, path);
+            }
+            catch (const xsflib::FormatError& e)
+            {
+                std::fprintf(stderr, "error: %s\n", e.what());
+                return std::nullopt;
+            }
+        }
+    }
+
+    return packs;
+}
+
+// The ADP files of a job's drive streams, whole.
+std::vector<FileChunk> DriveFiles(const Job& job, const Packs& packs)
+{
+    std::vector<FileChunk> files;
+    for (const std::string& path : job.drive_files)
+    {
+        files.push_back(FileChunk{path, packs.at(path)});
+    }
+
+    return files;
+}
+
+// The pack of a stream's job as its .minigcsf contains it: zeros outside the bytes that it keeps.
+FileChunk StreamPack(const Job& job, const Packs& packs)
+{
+    return FileChunk{job.stream->pack, xsflib::KeptBytes(packs.at(job.stream->pack), job.kept)};
+}
+
+// Finds the bytes of its pack that each stream's .minigcsf keeps (rip::KeptPackBytes). The stream first plays from its
+// whole pack. The bytes that the game reads, and the stream's sectors, are kept. The stream then plays again from the
+// pack with zeros in place of the rest. A read outside the kept bytes fails the rip. The second play sets the stream's
+// timing. The plays run on `threads` threads. Returns false after an error message.
+bool TrimStreamPacks(std::vector<Job>& jobs, const GameLibrary& library, const rip::GameProfile& profile,
+                     const Packs& packs, unsigned threads)
+{
+    const rip::LengthAnalyzer analyzer(library.bytes, profile);
+    const auto trim = [&](Job& job)
+    {
+        if (!job.stream)
+        {
+            return false;
+        }
+
+        const std::vector<uint8_t>& pack = packs.at(job.stream->pack);
+        xsflib::ByteRanges reads;
+        if (!analyzer.AnalyzeStream(job.sound_id, FileChunk{job.stream->pack, pack}, reads, &job.stop))
+        {
+            job.stream_error = "the stream doesn't play";
+            return false;
+        }
+
+        job.kept = rip::KeptPackBytes(reads, *job.stream, static_cast<uint32_t>(pack.size()));
+        xsflib::ByteRanges trimmed_reads;
+        job.timing = analyzer.AnalyzeStream(job.sound_id, StreamPack(job, packs), trimmed_reads, &job.stop);
+        if (!job.timing)
+        {
+            job.stream_error = "the stream doesn't play from its trimmed pack";
+        }
+
+        for (const auto& [first, end] : trimmed_reads)
+        {
+            if (!xsflib::Covers(job.kept, first, end - first))
+            {
+                job.stream_error = "the game reads bytes of the trimmed pack that the first play didn't read";
+                break;
+            }
+        }
+
+        return false;
+    };
+    xsflib::cli::AnalyzeLengths(jobs, threads, trim,
+                                {.out_of_memory = "out of memory while playing the streams; try fewer --jobs",
+                                 .progress_every = 10,
+                                 .progress = "played"});
+
+    bool ok = true;
+    for (const Job& job : jobs)
+    {
+        if (!job.stream_error.empty())
+        {
+            std::fprintf(stderr, "error: %s: %s\n", job.label.c_str(), job.stream_error.c_str());
+            ok = false;
+        }
+    }
+
+    return ok;
+}
+
 // Analyses the length of each job's sound, then takes the sounds that never make a sound out of the jobs. Each sound
 // plays in game mode. The sounds whose wave search took longest start first. The progress line comes every 50 sounds.
 // For a game whose wave groups were found, the analysis also checks that the sound's groups hold every wave that its
 // notes looked up. A wave that no group holds doesn't count. The game has no samples for it either. Returns the number
 // of sounds taken out.
 std::size_t MeasureJobs(std::vector<Job>& jobs, const GameLibrary& library, const rip::GameProfile& profile,
-                        unsigned threads)
+                        const Packs& packs, unsigned threads)
 {
     const bool names_waves = rip::NamesWaves(profile);
     const bool finds_waves = rip::FindsWaves(profile);
     const rip::LengthAnalyzer analyzer(library.bytes, profile);
     const auto analyze = [&](Job& job)
     {
+        // TrimStreamPacks has played the streams.
+        if (job.stream)
+        {
+            return true;
+        }
+
+        if (!job.drive_files.empty())
+        {
+            job.timing = analyzer.AnalyzeDriveStream(job.sound_id, DriveFiles(job, packs), &job.stop);
+            return true;
+        }
+
         std::vector<jaudio::WaveUse> played;
         job.timing =
             analyzer.Analyze(job.sound_id, job.archive ? &*job.archive : nullptr, names_waves ? &job.waves : nullptr,
@@ -512,10 +676,11 @@ std::size_t MeasureJobs(std::vector<Job>& jobs, const GameLibrary& library, cons
 }
 
 // Writes the library, then one .minigcsf per job, into the output folder. An earlier rip's library there stays (see
-// xsflib::rip::FileNames::LibraryIn). `silent` sounds were left out. Returns 0, or an exit code on an error.
+// xsflib::rip::FileNames::LibraryIn). A stream's .minigcsf contains its pack from `packs`, and the .minigcsf of a drive
+// stream contains its ADP files. `silent` sounds were left out. Returns 0, or an exit code on an error.
 int WriteRip(const std::string& input, const Options& o, xsflib::cli::FileNameRegistries& registries,
              const disc::GameFiles& game, const rip::GameProfile& profile, const std::vector<uint8_t>& library,
-             const std::vector<Job>& jobs, const Tags& common, std::size_t silent)
+             const std::vector<Job>& jobs, const Tags& common, std::size_t silent, const Packs& packs)
 {
     const fs::path out_dir = o.out_dir.empty() ? xsflib::rip::DefaultOutputDir(input, "_gcsf") : fs::path(o.out_dir);
     std::error_code ec;
@@ -544,11 +709,24 @@ int WriteRip(const std::string& input, const Options& o, xsflib::cli::FileNameRe
 
     // A sequence that no sound plays gives its file's name in gcsf_sound. A driver that NamesWaves gets the sound's
     // waves. A variant of a port effect gets its ports in gcsf_var. A piece whose tracks the game mutes as it starts it
-    // gets the children to mute.
+    // gets the children to mute. A stream gets its pack.
     const bool names_waves = rip::NamesWaves(profile);
-    const auto build = [&lib_name, names_waves](const Job& job, Tags tags)
+    const ProcessDescriptor descriptor = rip::LibraryDescriptor(library);
+    const auto build = [&lib_name, names_waves, &packs, &descriptor](const Job& job, Tags tags)
     {
         const std::vector<uint32_t>* waves = names_waves ? &job.waves : nullptr;
+        if (!job.drive_files.empty())
+        {
+            return rip::BuildDriveStreamMini(job.sound_id, lib_name, std::move(tags), DriveFiles(job, packs),
+                                             descriptor);
+        }
+
+        if (job.stream)
+        {
+            const FileChunk pack = StreamPack(job, packs);
+            return rip::BuildMini(job.sound_id, lib_name, std::move(tags), &pack);
+        }
+
         if (!job.archive)
         {
             return rip::BuildMini(job.sound_id, lib_name, std::move(tags), nullptr, waves, &job.ports,
@@ -632,7 +810,23 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         return 1;
     }
 
-    const std::size_t silent = o.lengths ? MeasureJobs(jobs, *library, *profile, o.jobs) : 0;
+    // A stream's .minigcsf contains the bytes of its pack that the game reads. The plays that find them give the
+    // streams' timings too.
+    const std::optional<Packs> packs = ReadPacks(game, jobs);
+    if (!packs || !TrimStreamPacks(jobs, *library, *profile, *packs, o.jobs))
+    {
+        return 1;
+    }
+
+    if (!o.lengths)
+    {
+        for (Job& job : jobs)
+        {
+            job.timing.reset();
+        }
+    }
+
+    const std::size_t silent = o.lengths ? MeasureJobs(jobs, *library, *profile, *packs, o.jobs) : 0;
     if (jobs.empty())
     {
         std::fprintf(stderr, "error: none of the selected sounds makes a sound\n");
@@ -650,7 +844,7 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         }
     }
 
-    return WriteRip(input, o, registries, game, *profile, library->bytes, jobs, common, silent);
+    return WriteRip(input, o, registries, game, *profile, library->bytes, jobs, common, silent, *packs);
 }
 
 } // namespace

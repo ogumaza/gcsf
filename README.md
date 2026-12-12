@@ -14,9 +14,9 @@ game. A rip requires a driver profile for the game. `docs/gcsf.md` specifies the
 
 ## Supported games
 
-Version 1 of the format supports the games below. GCSF doesn't rip streams. For a game that streams its music, GCSF rips
-only its sequenced sounds. Where a game plays a piece in several states, a rip contains the piece as the game starts it
-and a variant for each other state.
+Version 1 of the format supports the games below. GCSF doesn't rip streams, except the music of Geist's cutscenes and
+menu. For a game that streams its music, GCSF rips only its sequenced sounds. Where a game plays a piece in several
+states, a rip contains the piece as the game starts it and a variant for each other state.
 
 ### JAudio games
 
@@ -192,12 +192,17 @@ for example `SFX_cancel`.
 - **The NDDEMO tech demo**, a GameCube disc that never went on sale: its nine songs and its four sound effects. A rip
   names a song after its file, for example `coins`. An effect is named as the header of the disc names it, for example
   `SFXcoin_oneshot`.
-- **Geist** (USA): 31 songs and 1,175 sound effects. A rip names a song as the sound files of the game do, for example
-  `1A_roam_meat`, and an effect too, for example `Can_Rolling`. Two song IDs of the game play the same song. A rip lists
-  it once, as `NOTHING`. It makes no sound, and the ripper skips it. The ripper also skips three effects that MusyX
-  refuses to start in a rip, such as `bridgetone`. The game streams the music of its menu and its cutscenes.
-  GCSF doesn't rip the streams. The disc contains eight more song files that the game never plays, such as `poptest`.
-  GCSF leaves them out, and the samples in the `CubeSPD` files too.
+- **Geist** (USA): 31 songs, the music of its menu, the 119 streams of its cutscenes and 1,175 sound effects. A rip
+  names a song as the sound files of the game do, for example `1A_roam_meat`, and an effect too, for example
+  `Can_Rolling`. Two song IDs of the game play the same song. A rip lists it once, as `NOTHING`. It makes no sound, and
+  the ripper skips it. The ripper also skips three effects that MusyX refuses to start in a rip, such as `bridgetone`.
+  The game streams the music of its cutscenes from each level's pack. A rip names such a stream after the pack and its
+  place in the pack, for example `01A_X-00`. One stream has a name in the game's code, `01B_BossIntro`. Several levels
+  contain the same stream. A rip contains it once, and `--list` names its other places. Four streams that the game never
+  plays come last. The menu plays its music from two ADP files through the audio stream of the disc drive. A rip
+  contains it twice: `menuIntro`, the intro and then the loop, and `menuLoop`, the loop alone, as the game repeats it.
+  The disc contains eight more song files that the game never plays, such as `poptest`. GCSF leaves them out, and the
+  samples in the `CubeSPD` files too.
 
 ## Ripping a game
 
@@ -211,9 +216,9 @@ gets the next free name, such as `<name>_2.gcsflib`. The rips already in the fol
 rips, rip into an empty folder. An input is a GameCube disc image or an extracted disc. An extracted disc is a folder
 with `sys/main.dol` and `files/`, either directly or in a `DATA` folder. Dolphin extracts discs in these layouts.
 `--list` lists a game's sounds. `--only` and `--bgm` choose what to rip. Sounds that make no sound are listed and
-skipped. Streams are left out. The sequence archive can contain music that no sound of the game plays. Each such
-sequence gets a `.minigcsf` too, named after its file. `--sound-files` reads the sound files from another release of the
-game (see below). `--help` shows the rest.
+skipped. Streams are left out, except the music of Geist's cutscenes and menu. The sequence archive can contain music
+that no sound of the game plays. Each such sequence gets a `.minigcsf` too, named after its file. `--sound-files` reads
+the sound files from another release of the game (see below). `--help` shows the rest.
 
 `gcsfrip` reads disc images in every common format: ISO (`.iso`, `.gcm`), NKit (`.nkit.iso`), RVZ, WIA, GCZ, CISO and
 WDF, whole or split into pieces.
@@ -278,12 +283,12 @@ terminal:
 gcsfplay [options] <file>...
 ```
 
-`gcsfplay` renders each `.minigcsf` to a WAV file next to it at 32,028 Hz. The length and fade come from the file's
-tags. Each file plays as an album track: 0.5 s of silence, the file from its first sound, then 1 s of silence. `--raw`
-renders the file as it is. `-o FILE` writes FILE instead. Its extension selects WAV or FLAC. `--length` and `--fade`
-override the tags. `--fade-exponent P` sets the curve of the fade, from 0.5 to 4: 1 fades linearly, and the default, 2,
-fades with the square of the time left in the fade. Most soundtrack albums fade that way. `--info` shows a file's tags
-and libraries. `--help` shows the rest.
+`gcsfplay` renders each `.minigcsf` to a WAV file next to it at 32,028 Hz, or at 48,042 Hz for a file that plays the
+drive's audio stream. The length and fade come from the file's tags. Each file plays as an album track: 0.5 s of
+silence, the file from its first sound, then 1 s of silence. `--raw` renders the file as it is. `-o FILE` writes FILE
+instead. Its extension selects WAV or FLAC. `--length` and `--fade` override the tags. `--fade-exponent P` sets the
+curve of the fade, from 0.5 to 4: 1 fades linearly, and the default, 2, fades with the square of the time left in the
+fade. Most soundtrack albums fade that way. `--info` shows a file's tags and libraries. `--help` shows the rest.
 
 Both tools accept multiple inputs and continue if one fails. A nonexistent input path stops the command before it writes
 any files. For example, `gcsfrip game.rvz` writes `game_gcsf/`. `gcsfplay game_gcsf/*.minigcsf` then renders every sound
@@ -293,6 +298,9 @@ in it. `--version` shows a tool's version.
 |---|---|
 | `plugins/foobar2000` | foobar2000 input component: `foo_input_gcsf.component` for macOS and `foo_input_gcsf.dll` for Windows. Both are built with the foobar2000 SDK (see its [README](plugins/foobar2000/README.md)). |
 | `plugins/xmplay` | XMPlay input plugin: `xmp-gcsf.dll`, a 32-bit DLL for XMPlay on Windows, built with clang-cl and the XMPlay plugin SDK (see its [README](plugins/xmplay/README.md)). |
+
+The foobar2000 component and the XMPlay plugin play a file at the rate that `gcsfplay` renders it: 32,028 Hz, or 48,042
+Hz for the music of Geist's menu.
 
 ### Downloads
 
@@ -351,9 +359,9 @@ method and layout. The test then checks that every file reads back the same.
   finds the loop. A sound that settles on a held note loops there. Other sounds play until their notes end. The analysis
   plays music for up to an hour and a sound effect for up to ten minutes. A sound still playing at that limit gets a
   length of ten minutes and a fade.
-- Only sequenced sound is ripped. Use tools such as vgmstream for streams (`.ast`, `.adp`, `.str`). Navi Trackers, a
-  mode that only Four Swords Plus has, plays its music from streams. Star Wars Rogue Squadron III: Rebel Strike streams
-  all of its music. Geist streams the music of its menu and its cutscenes.
+- Only sequenced sound and Geist's streams are ripped. Use tools such as vgmstream for other streams (`.ast`, `.adp`,
+  `.str`). Navi Trackers, a mode that only Four Swords Plus has, plays its music from streams. Star Wars Rogue Squadron
+  III: Rebel Strike streams all of its music.
 - The ripper leaves out the effects of one voice file of Tales of Symphonia. The file has no pool. MusyX can't load its
   group without one.
 - GCSF doesn't rip the sound effects of Resident Evil. The code of a room changes the channel levels of some songs while

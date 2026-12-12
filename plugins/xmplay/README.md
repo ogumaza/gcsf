@@ -32,7 +32,8 @@ a folder inside it, and restart XMPlay.
   before the buffered audio restores the latest state before the target and renders from there. At most 128 states are
   kept. The intervals between them grow as the track continues. With rendering ahead turned off, every track saves
   states. Seeking past what has played then renders up to the target.
-- Output is 16-bit stereo at 32,028 Hz, the rate of the GameCube audio interface, rounded down. It isn't resampled.
+- Output is 16-bit stereo at 32,028 Hz, the rate of the GameCube audio interface, rounded down. A file that plays the
+  drive's audio stream outputs 48,042 Hz, the interface's rate with the stream. It isn't resampled.
 
 ## Building
 

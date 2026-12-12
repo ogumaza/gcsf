@@ -19,7 +19,8 @@
  *   6. the sound's groups: each group's project, pool, sample directory and samples, read from the rip's files, then
  *      pushed with sndPushGroup. Groups in a row from one set of files share the files. MusyX moves the samples to
  *      ARAM;
- *   7. the sound's kind: a song that has a file, or an effect;
+ *   7. the sound's kind: a song that has a file, an effect, a level's stream with MUSYX_LEVEL_STREAMS, or the drive's
+ *      audio streams of a level's script with MUSYX_DRIVE_STREAMS;
  *   8. a song: its file, then sndSeqPlayEx and the song's volume, with the song's fade-in for some games. With
  *      MUSYX_SONG_CONTROLS, an OS alarm then sets the song's MIDI controllers;
  *   9. an effect: sndFXStartEx and the effect's MIDI controllers.
@@ -55,6 +56,17 @@
  * entry in the catalogue names its studio. That driver's parameter block contains 17 more words after the two of
  * MUSYX_UPLOAD. The code that only that driver runs stays under MUSYX_STUDIOS.
  *
+ * driver/musyx_studios.c also defines MUSYX_LEVEL_STREAMS. A sound of the catalogue can then be a stream of a level's
+ * cutscenes that the game reads from the disc and plays through MusyX's streams (play_stream). The driver then runs
+ * the game's frames itself. That driver's parameter block contains 21 more words after those of MUSYX_STUDIOS. The code
+ * that only those sounds run stays under MUSYX_LEVEL_STREAMS.
+ *
+ * driver/musyx_studios.c also defines MUSYX_DRIVE_STREAMS. A sound of the catalogue can then be the drive's audio
+ * streams (DTK) that a level's script plays, such as Geist's menu music (play_drive_stream). The driver makes the
+ * game's set-up of its sound system and sends the sound system the script's messages. libdtk and the disc drive play
+ * the tracks. That driver's parameter block contains 5 more words after those of MUSYX_LEVEL_STREAMS. The code that
+ * only those sounds run stays under MUSYX_DRIVE_STREAMS.
+ *
  * Build with `driver/build.py musyx`, `driver/build.py musyx_upload`, `driver/build.py musyx_song_controls` and
  * `driver/build.py musyx_studios` (clang). The results are committed as src/rip/driver_musyx_blob.h,
  * src/rip/driver_musyx_upload_blob.h, src/rip/driver_musyx_song_controls_blob.h and
@@ -79,6 +91,12 @@
 /* A sound's kind in the catalogue. */
 #define KIND_SONG 0u
 #define KIND_EFFECT 1u
+#ifdef MUSYX_LEVEL_STREAMS
+#define KIND_STREAM 2u
+#endif
+#ifdef MUSYX_DRIVE_STREAMS
+#define KIND_DRIVE_STREAM 3u
+#endif
 
 /* A sound's volume of 0xff leaves the volume that MusyX gives it. A song's number of 0xffff means none. */
 #define DEFAULT_VOLUME 0xffu
@@ -116,6 +134,37 @@
 /* The studios that the game activates besides studio 0, and the calls of sndVolume in its set-up */
 #define EXTRA_STUDIOS 2u
 #define VOLUME_CALLS 3u
+#endif
+
+#ifdef MUSYX_LEVEL_STREAMS
+/* The game's functions that set up its level streams, called in order, and the words of a request to play one */
+#define STREAM_INIT_CALLS 5u
+#define STREAM_REQUEST_WORDS 8u
+/* The flag of a request that preloads the stream, as the game's VNSPreloadRTA sends it */
+#define STREAM_PRELOAD 0x80u
+/* The flag of the stream manager's open that starts a stream that the game has preloaded */
+#define STREAM_OPEN_PRELOADED 0x10u
+/* The stream manager's handle while no stream plays */
+#define NO_STREAM -1
+#endif
+
+#ifdef MUSYX_DRIVE_STREAMS
+/* A program of the drive's audio streams (play_drive_stream): its header of two words, then its steps */
+#define PROGRAM_HEADER_SIZE 8u
+#define STEP_SIZE 16u
+/* A step's message to the sound system that adds a track, removes one, and ends the track's events (see
+ * play_drive_stream). A step with message 0 is a timer. */
+#define MESSAGE_ADD_TRACK 0x2403u
+#define MESSAGE_REMOVE_TRACK 0x2404u
+#define MESSAGE_TRACK_EVENT 0x240eu
+#define STEP_TIMER 0u
+/* The events and the timers that wait to run, and the handles of the tracks that the steps add */
+#define PENDING_EVENTS 8u
+#define TIMERS 8u
+#define TRACK_HANDLES 16u
+/* A video field lasts 1,001 / 60 ms. A timer's time has passed once its fields * 1,001 >= its ms * 60. */
+#define FIELD_MS_NUMERATOR 1001u
+#define FIELD_MS_DENOMINATOR 60u
 #endif
 
 struct Params {
@@ -209,6 +258,51 @@ struct Params {
      * group. They replace driver/musyx.c's call of sndVolume(127, 0, 0xff). */
     u32 volume_call_count;
     u32 volume_calls[VOLUME_CALLS * 3];
+#endif
+#ifdef MUSYX_LEVEL_STREAMS
+    /* The video interface gives the game's frames: void VIInit(void) and void VIWaitForRetrace(void). The
+     * driver calls VIInit only for a stream. */
+    u32 vi_init;
+    u32 vi_wait_for_retrace;
+    u32 frame_retraces; /* the retraces of a frame of the game */
+    u32 frame_ms;       /* a float's bits: the time of a frame in ms that the game passes to its services */
+    /* The OS's heaps, from which the game's code allocates its buffers: void* OSInitAlloc(void* start, void* end,
+     * int heaps), int OSCreateHeap(void* start, void* end) and int OSSetCurrentHeap(int heap). The driver gives the
+     * game's heap game_heap_size bytes of the arena. */
+    u32 os_init_alloc;
+    u32 os_create_heap;
+    u32 os_set_current_heap;
+    u32 game_heap_size;
+    /* The set-ups of the game's streams, without arguments, in order: 0 for none */
+    u32 stream_init[STREAM_INIT_CALLS];
+    /* void load(void* table, u32 size, void* slot): loads a level's SLT table into the slot at slt_slot */
+    u32 slt_load;
+    u32 slt_slot;
+    /* int play(request*, void*): starts or preloads the stream of the request's ID. It writes the stream's handle at
+     * +0x14 of the request. */
+    u32 slt_play;
+    /* s16 open(..., u32 flags, s16 stream): the stream manager's open of the disc's streams. With
+     * STREAM_OPEN_PRELOADED in the flags and the handle of a preloaded stream, it ends the stream's preload and
+     * returns the handle. It reads no other argument then. */
+    u32 stream_open;
+    /* bool start(s16 stream, u32 request_handle, u32 preload): the start of the A stream of the stream manager */
+    u32 sam_start;
+    u32 sam_handle; /* the address of that manager's s16 handle, NO_STREAM once the stream has ended */
+    /* The services that the game's frame calls with the frame's time in f1: the disc reads of the streams, then the
+     * stream manager's update */
+    u32 stream_service;
+    u32 sam_update;
+#endif
+#ifdef MUSYX_DRIVE_STREAMS
+    /* The game's set-up of its sound system: it registers the system and starts libdtk (DTKInit). void init(void). */
+    u32 audio_init;
+    /* u32 post(u32 id, u32 message, void* args): sends a message to the system in the top byte of `id`. That system
+     * gets the rest of `id`. void register(u32 system, handler, u32 context) gives a system its handler: u32
+     * handler(u32 object, u32 message, void* args, u32 context). */
+    u32 post_message;
+    u32 register_system;
+    u32 sound_system;  /* the ID of the sound system's object */
+    u32 script_object; /* the ID of the script's object: it sends the messages and gets the tracks' events */
 #endif
 #ifdef MUSYX_SONG_CONTROLS
     /* bool sndSeqCntrl(u32 seq, u8 channel, u8 controller, u8 value) */
@@ -304,6 +398,190 @@ static u32 load_file(const char* path, u32* size, u32 step) {
     *size = length;
     return data;
 }
+
+#ifdef MUSYX_LEVEL_STREAMS
+/* The request to play a stream: +4 the stream's ID, +8 and +0xC the request's arguments, +0x10 its flags, and +0x14
+ * the handle that the game writes. */
+static u32 stream_request[STREAM_REQUEST_WORDS];
+
+/* Calls the game's service at `fn` with the float at `ms` in f1, as the game's frame calls it. The driver is built
+ * without floating point. A float that it passed would go in a general register. */
+__attribute__((naked)) static void call_with_frame_time(u32 fn, const volatile u32* ms) {
+    __asm__ volatile("mtctr 3\n"
+                     "lfs 1, 0(4)\n"
+                     "bctr\n");
+}
+
+/* Plays the A stream of `id` from the level's SLT table in the rip's file `table`, as the game plays a cutscene's
+ * stream. The driver starts the video interface and creates the game's heap, then makes the game's set-ups of its
+ * streams. It loads the table and asks the game to preload the stream. The game opens the level's pack and reads the
+ * first sectors of the stream. The driver then starts the stream as the game's start of a preloaded cutscene does for
+ * its A stream: the stream manager's open ends the preload, and the A stream starts. The driver leaves out the
+ * cutscene's other streams. Those move the level's objects. Once 8 sectors are in, the game allocates MusyX's two
+ * streams at the volume of its options, the left channel panned left and the right one panned right, on studio 0.
+ * Each frame, the driver then calls the game's services. The stream plays to the end of its data. The stream manager
+ * then frees MusyX's streams, and the driver reports that the sound has finished. The table's file fails as step 70
+ * to 73, as load_file says. A heap that doesn't fit fails as step 74, and a stream that doesn't start as step 75. */
+__attribute__((noreturn)) static void play_stream(u32 id, u32 table) {
+    volatile struct Params* p = &driver_params;
+    ((fn0)p->vi_init)();
+
+    const u32 heap = heap_alloc(p->game_heap_size);
+    if (!heap)
+        fail(74);
+    const u32 heap_start = (((fn3)p->os_init_alloc)(heap, heap + p->game_heap_size, 1) + 31) & ~31u;
+    ((fn1)p->os_set_current_heap)(((fn2)p->os_create_heap)(heap_start, heap + p->game_heap_size));
+    for (u32 i = 0; i < STREAM_INIT_CALLS; i++)
+        if (p->stream_init[i])
+            ((fn0)p->stream_init[i])();
+
+    char path[32];
+    u32 size = 0;
+    file_path(path, table, ".slt");
+    const u32 slt = load_file(path, &size, 70);
+    ((fn3)p->slt_load)(slt, size, p->slt_slot);
+
+    stream_request[1] = id;
+    stream_request[2] = 0xffffffffu;
+    stream_request[4] = STREAM_PRELOAD;
+    ((fn2)p->slt_play)((u32)stream_request, 0);
+    const s32 stream = *(volatile s16*)p->sam_handle;
+    if (stream == NO_STREAM || (s16)((fn7)p->stream_open)(0, 0, 0, 0, 0, STREAM_OPEN_PRELOADED, (u32)stream) != stream ||
+        !((fn3)p->sam_start)((u32)stream, stream_request[5], 0))
+        fail(75);
+    p->status = STATUS_PLAYING;
+
+    for (;;) {
+        for (u32 i = 0; i < p->frame_retraces; i++)
+            ((fn0)p->vi_wait_for_retrace)();
+        call_with_frame_time(p->stream_service, &p->frame_ms);
+        call_with_frame_time(p->sam_update, &p->frame_ms);
+        if (*(volatile s16*)p->sam_handle == NO_STREAM) {
+            p->status = STATUS_FINISHED;
+            sleep_forever();
+        }
+    }
+}
+#endif
+
+#ifdef MUSYX_DRIVE_STREAMS
+/* The arguments of a message to the sound system: +4 the path of a track or a track's handle, +8 the sender, and +0xC
+ * the event of the track's end. */
+static u32 message_args[4];
+static u32 track_handles[TRACK_HANDLES];
+/* The events that the sound system has sent the script's object and that wait to run. The audio interface's interrupt
+ * adds them. */
+static volatile u32 pending_events[PENDING_EVENTS];
+static volatile u32 pending_count;
+/* The timers that run: each one's event, its time in ms, and the video fields since it started */
+static u32 timer_events[TIMERS];
+static u32 timer_ms[TIMERS];
+static u32 timer_fields[TIMERS];
+static u32 timer_count;
+
+/* The handler of the script's object. It keeps the event of each track's end (message MESSAGE_TRACK_EVENT, the event at
+ * +4 of the arguments) for the driver's next frame. */
+static u32 script_handler(u32 object, u32 message, u32 args, u32 context) {
+    (void)object;
+    (void)context;
+    if (message == MESSAGE_TRACK_EVENT && pending_count < PENDING_EVENTS) {
+        pending_events[pending_count] = word(args + 4);
+        pending_count = pending_count + 1;
+    }
+    return 1;
+}
+
+/* Runs the steps of `program` (`size` bytes) whose case is `event`, in order. */
+static void run_case(const u8* program, u32 size, u32 event) {
+    volatile struct Params* p = &driver_params;
+    const u32 steps = be32(program);
+    for (u32 i = 0; i < steps && PROGRAM_HEADER_SIZE + (i + 1) * STEP_SIZE <= size; i++) {
+        const u8* step = program + PROGRAM_HEADER_SIZE + i * STEP_SIZE;
+        if (be32(step) != event)
+            continue;
+        const u32 message = be32(step + 4), arg = be32(step + 8), step_event = be32(step + 12);
+        if (message == STEP_TIMER) {
+            if (timer_count < TIMERS) {
+                timer_events[timer_count] = step_event;
+                timer_ms[timer_count] = arg;
+                timer_fields[timer_count] = 0;
+                timer_count++;
+            }
+            continue;
+        }
+        message_args[0] = 0;
+        message_args[1] = message == MESSAGE_ADD_TRACK      ? (u32)program + arg
+                          : message == MESSAGE_REMOVE_TRACK ? (arg < TRACK_HANDLES ? track_handles[arg] : 0)
+                                                            : 0;
+        message_args[2] = p->script_object;
+        message_args[3] = step_event;
+        const u32 result = ((fn3)p->post_message)(p->sound_system, message, (u32)message_args);
+        if (message == MESSAGE_ADD_TRACK && i < TRACK_HANDLES)
+            track_handles[i] = result;
+    }
+}
+
+/* Plays the drive's audio streams as a level's script plays them, from the program in the rip's file `number` (".dtk").
+ * The program's header gives the number of its steps and the case that starts it. A step has four words: its case,
+ * the message that it sends to the sound system, the message's argument and the event of a track's end. The argument
+ * of MESSAGE_ADD_TRACK is the offset of the track's path in the program, and that of MESSAGE_REMOVE_TRACK the number of
+ * the step that added the track. A step with the message STEP_TIMER starts a timer of the argument's milliseconds
+ * that sends the event. The driver starts the video interface, then makes the game's set-up of its sound system. It
+ * gives the script's object a handler, reports that the sound plays, and runs the start's case at the next video
+ * field. libdtk then plays the tracks from the disc, from the audio interface's interrupt. The game's handler of a
+ * track's end sends the track's event to the script's object. Once a frame, the driver runs the cases of those events
+ * and of the timers whose time has passed, in that order. The streams play for good. The program's file fails as step
+ * 80 to 83, as load_file says. */
+__attribute__((noreturn)) static void play_drive_stream(u32 number) {
+    volatile struct Params* p = &driver_params;
+    ((fn0)p->vi_init)();
+    ((fn0)p->audio_init)();
+    ((fn3)p->register_system)(p->script_object >> 24, (u32)script_handler, 0);
+
+    char path[32];
+    u32 size = 0;
+    file_path(path, number, ".dtk");
+    const u8* program = (const u8*)load_file(path, &size, 80);
+    if (size < PROGRAM_HEADER_SIZE)
+        fail(80);
+    /* The drive starts the first track while the start's case runs. The player keeps the output from the first step after
+     * the status. The case runs a video field later, as the script's cases run on the game's frames. */
+    p->status = STATUS_PLAYING;
+    ((fn0)p->vi_wait_for_retrace)();
+    run_case(program, size, be32(program + 4));
+
+    for (;;) {
+        for (u32 i = 0; i < p->frame_retraces; i++) {
+            ((fn0)p->vi_wait_for_retrace)();
+            for (u32 t = 0; t < timer_count; t++)
+                timer_fields[t]++;
+        }
+
+        u32 events[PENDING_EVENTS];
+        const u32 msr = disable_interrupts();
+        const u32 count = pending_count;
+        for (u32 e = 0; e < count; e++)
+            events[e] = pending_events[e];
+        pending_count = 0;
+        restore_interrupts(msr);
+        for (u32 e = 0; e < count; e++)
+            run_case(program, size, events[e]);
+
+        for (u32 t = 0; t < timer_count;) {
+            if (timer_fields[t] * FIELD_MS_NUMERATOR < timer_ms[t] * FIELD_MS_DENOMINATOR) {
+                t++;
+                continue;
+            }
+            const u32 event = timer_events[t];
+            timer_count--;
+            timer_events[t] = timer_events[timer_count];
+            timer_ms[t] = timer_ms[timer_count];
+            timer_fields[t] = timer_fields[timer_count];
+            run_case(program, size, event);
+        }
+    }
+}
+#endif
 
 #ifdef MUSYX_SONG_CONTROLS
 /* The song's alarm (an OSAlarm takes 0x28 bytes), its sequence and its controller settings. */
@@ -556,6 +834,20 @@ __attribute__((noreturn)) void driver_main(void) {
                 ((fn3)p->snd_fx_ctrl)(handle, controller & 0xff, value);
         }
         restore_interrupts(msr);
+#ifdef MUSYX_LEVEL_STREAMS
+    } else if (kind == KIND_STREAM) {
+        /* The stream's ID takes the halves of the song's group and of MusyX's ID. Its song is its table's file. */
+        if (song == NO_SONG)
+            fail(7);
+        play_stream(song_group << 16 | id, song);
+#endif
+#ifdef MUSYX_DRIVE_STREAMS
+    } else if (kind == KIND_DRIVE_STREAM) {
+        /* Its song is its program's file. */
+        if (song == NO_SONG)
+            fail(7);
+        play_drive_stream(song);
+#endif
     } else {
         fail(7);
     }

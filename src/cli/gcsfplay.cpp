@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-// gcsfplay: renders .minigcsf and .gcsf files to WAV or FLAC at 32,028 Hz, the audio interface's rate.
+// gcsfplay: renders .minigcsf and .gcsf files to WAV or FLAC at the audio interface's rate: 32,028 Hz, or 48,042 Hz
+// for a file that plays the drive's audio stream.
 //
 // usage: gcsfplay [options] <file> [<file> ...]
 //   -o, --output FILE  the output file, WAV or FLAC by its extension (default: the input's name with .wav, in the same
@@ -31,9 +32,9 @@ namespace
 
 // The help's description of what the tool does.
 constexpr char kDescription[] =
-    "Renders each .minigcsf or .gcsf file to a WAV file next to it at 32,028 Hz. The length and\n"
-    "fade come from the file's tags. Libraries (.gcsflib) are skipped because the .minigcsf files\n"
-    "load them.\n"
+    "Renders each .minigcsf or .gcsf file to a WAV file next to it at 32,028 Hz, or 48,042 Hz for\n"
+    "a file that plays the drive's audio stream. The length and fade come from the file's tags.\n"
+    "Libraries (.gcsflib) are skipped because the .minigcsf files load them.\n"
     "You can also drop files on the program.\n";
 
 } // namespace

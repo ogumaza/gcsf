@@ -2,11 +2,13 @@
 
 // Unit tests for the .minigcsf's program (rip::BuildMini): the sound's ID, the wave list for a driver that names a
 // sound's waves, a file that replaces one of the library's files, the ports of a variant of an effect, the states of
-// pieces of music that the profiles list, and the children of track 0 that Twilight Princess's driver mutes.
+// pieces of music that the profiles list, the children of track 0 that Twilight Princess's driver mutes, and a mini of
+// the drive's audio streams (rip::BuildDriveStreamMini).
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -115,6 +117,37 @@ void TestFile()
 
     XSFLIB_CHECK(mini.chunks.memory.size() == 2 && mini.chunks.files.size() == 1);
     XSFLIB_CHECK(mini.chunks.files[0].path == kFile.path && mini.chunks.files[0].data == kFile.data);
+}
+
+void TestDriveStream()
+{
+    // A mini of the drive's audio streams contains the sound's ID, its ADP files whole, and the library's descriptor
+    // with the flag of the drive's stream.
+    const std::vector<FileChunk> kFiles = {{"Audio/menuIntro.adp", {1, 2}}, {"Audio/menuloop.adp", {3}}};
+    ProcessDescriptor library;
+    library.entry = 0x80003100;
+    library.status_address = 0x80001004;
+    const std::vector<uint8_t> file = rip::BuildDriveStreamMini(7, "game.gcsflib", {{"title", "x"}}, kFiles, library);
+    const Mini mini = Parse(file);
+
+    XSFLIB_CHECK(mini.chunks.memory.size() == 1 && Words(mini.chunks.memory[0]) == std::vector<uint32_t>({7}));
+    XSFLIB_CHECK(mini.chunks.files.size() == 2 && mini.chunks.files[0].path == kFiles[0].path &&
+                 mini.chunks.files[0].data == kFiles[0].data && mini.chunks.files[1].path == kFiles[1].path &&
+                 mini.chunks.files[1].data == kFiles[1].data);
+    XSFLIB_CHECK(mini.tags.at("_lib") == "game.gcsflib" && mini.tags.at("title") == "x");
+
+    PsfFile psf;
+    XSFLIB_CHECK(!ParsePsf(file, psf));
+    const std::optional<ProcessDescriptor> descriptor = ProcessDescriptor::Parse(psf.reserved);
+    XSFLIB_CHECK(descriptor && descriptor->flags == (kFlagDspRequired | kFlagDriveStream) &&
+                 descriptor->entry == library.entry && descriptor->status_address == library.status_address);
+
+    // The length analysis's set takes the same chunks and the flag.
+    LoadedSet set;
+    set.descriptor = library;
+    const LoadedSet sound = rip::DriveStreamSet(set, 7, kFiles);
+    XSFLIB_CHECK(sound.files.size() == 2 && sound.memory.size() == 1 && sound.descriptor &&
+                 sound.descriptor->flags == (kFlagDspRequired | kFlagDriveStream));
 }
 
 void TestNamesWaves()
@@ -400,6 +433,7 @@ int main()
     TestSoundOnly();
     TestWaves();
     TestFile();
+    TestDriveStream();
     TestNamesWaves();
     TestPorts();
     TestPortVariants();

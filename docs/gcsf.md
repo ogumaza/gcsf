@@ -79,10 +79,14 @@ effect.
 0x04  u32  descriptor version (1)
 0x08  u32  entry point: main.dol's, a cached address
 0x0C  u32  address of the driver's status word (0 if none)
-0x10  u32  flags: bit 0 = the DSP is required; version 1 has no other flags
+0x10  u32  flags: bit 0 = the DSP is required; bit 1 = the drive's audio stream plays; no other flags
 ```
 
-A version 1 player rejects process descriptors with a different version or flags other than 1 (only bit 0 set).
+A version 1 player rejects process descriptors with a different version, without bit 0, or with any flag other than
+bits 0 and 1. Bit 1 is optional. A set with it plays the drive's audio stream mixed with the DSP's output, at 48 kHz
+(see "Output" below). A player that can't play the drive's stream rejects a set with bit 1. It doesn't play the set
+without the stream. A library keeps flags 1, and only the minis that play a stream set bit 1. GCSF 1.14.0 and earlier
+reject bit 1 with their message about the flags.
 
 ## The emulated system
 
@@ -99,14 +103,27 @@ A version 1 player provides:
   of main memory (its address at 0x80000038 and its size at 0x8000003C), and the bus and CPU clocks (0x800000F8 and
   0x800000FC).
 - **The disc.** A disc made of the files of the set: `sys/boot.bin`, the 0x440-byte header of the disc, then a file
-  system table generated from the paths of the other `FILE` chunks, and their data. The game reads it through the
+  system table generated from the paths of the other `FILE` chunks, and their data. A file whose name ends in `.adp`, in
+  any case, starts on a 32 KiB boundary of the disc, as the drive's audio stream requires. The game reads it through the
   registers of the disc interface (physical 0x0C006000). The drive answers the SDK's read, disc ID, seek, inquiry,
   request error, stop motor and audio commands. It answers each command 20,000 CPU cycles after the command starts. The
   data of a read arrives at that point. An inquiry returns revision 2 and the date 2002-04-02. A read past the end of
   the disc fails. Request error then reports 0x052100. An unknown command fails with 0x052000. The cover stays closed.
+- **The drive's audio stream.** Streaming starts on when byte 8 of the disc header is set, and 0xE4 turns it on (bit 16
+  set) or off. 0xE1 00 with a start (in 4-byte units) and a length in bytes starts a stream of DTK frames. While a
+  stream plays, the command queues the next stream for the end of the current one, and a length of 0 makes the stream
+  stop at its end. Without a queued stream, a stream plays again from its start. 0xE1 01 stops the stream at once.
+  0xE2 00 returns 1 while a stream plays and 0 otherwise. 0xE2 01 returns the address of the next frame, 0xE2 02 the
+  stream's start (both in 4-byte units) and 0xE2 03 its length. 0xE1 00 fails with 0x052001 while streaming is off.
+  0xE1 01 and the four subcommands of 0xE2 succeed whether streaming is on or off. Any other subcommand of 0xE1 or 0xE2
+  fails with 0x052401, whether streaming is on or off. A stream is DTK ADPCM: frames of 32 bytes, each with 28 samples
+  of each channel. ntdlib's `wave/adpcm.h` gives the layout and the arithmetic of the decoder (DecodeDtkFrame). Each
+  stream decodes from zeros. Each count of the sample counter of the audio interface takes the next stereo sample. In
+  a frame, header byte 0 and the low nibbles of the data are the right channel. Header byte 1 and the high nibbles are
+  the left channel.
 - **The processor interface.** Its interrupt cause and mask registers drive the external interrupt of the CPU. The
-  causes are the disc interface, the external interface, the DSP interface and the video interface. The reset switch
-  reads as not pressed.
+  causes are the disc interface, the external interface, the audio interface, the DSP interface and the video
+  interface. The reset switch reads as not pressed.
 - **The video interface.** Every NTSC field (1001/60000 s) raises one of the two display interrupts that the OS sets:
   DI1 in one field and DI0 in the next. An interrupt that the OS hasn't enabled isn't raised. The game's code clears
   them. The other registers of the video interface keep what's written to them.
@@ -118,13 +135,34 @@ A version 1 player provides:
 - **The DSP.** The DSP program of the game runs at the instruction level. The DMA of the DSP reaches main memory. The
   accelerator reads samples from ARAM and writes to ARAM.
 - **The audio interface** (physical 0x0C006C00). Its sample counter counts at the streaming rate while playback is on:
-  108 MHz / 2,248 or 108 MHz / 3,372. It starts a period after playback starts or the rate changes.
+  108 MHz / 2,248 or 108 MHz / 3,372. It starts a period after playback starts or the rate changes. When the counter
+  reaches the interrupt timing register, it sets the interrupt flag (bit 3 of the control register) unless bit 4 is
+  set. Bit 2 enables the interrupt. Writing 1 to bit 3 clears it. Each count takes a stereo sample of the drive's stream
+  and scales it by the volume register: the low byte for the left channel and the next byte for the right, as
+  trunc(sample × volume / 256).
 - **The external interface.** Device 1 on channel 0 contains the clock (at 0) and the console settings in SRAM. The
   settings are the defaults, apart from the sound. The sound is set to stereo (bit 2 of the byte at 0x13). Other devices
   are missing.
 - **The serial interface.** Nothing is connected. A transfer finishes at once.
 - **Output.** The DMA of the audio interface, 16-bit stereo: 8 samples from main memory every 121,392 CPU cycles. That's
   108 MHz / 3,372: 32,028.47 Hz. The player reports the samples as they come. It reports a rate of 32,028 Hz.
+
+  A set with flag bit 1 plays at 108 MHz / 2,248 (48,042.7 Hz) and reports 48,042 Hz. For each DMA block, the output
+  has one frame for each period of that rate in the block's time. The DMA's frames and the stream's frames each go to
+  that rate, and then the two add. The sum saturates at 16 bits.
+  - An input at the output's rate goes out one for one. The DMA's frames are at that rate while AIDFR (bit 6 of the
+    control register) is clear. The stream's frames are at that rate while AISFR (bit 1) is set.
+  - An input at 32 kHz goes out three frames for each two. For each pair of frames a and b, with p the frame before a,
+    the output is p, then (2a + p) / 3, then (2a + b) / 3, on each channel, with the division truncated toward 0. b
+    is then the frame before the next pair. Before the first pair, p is 0. This is linear interpolation that runs one
+    input frame late. No source documents how the hardware converts.
+  - A stream at 32 kHz is mixed only while the DMA runs at 32 kHz too. Otherwise its frames are dropped.
+  - The stream's frames for a block are the frames that the counter counted up to the block's end. The block lasts C
+    CPU cycles and ends at cycle E. Its N periods at the counter's rate each last C / N cycles, rounded down. A count
+    falls on the first whole CPU cycle at or after the counter's clock. A frame counted at cycle c falls in period
+    ceil((c - (E - C)) / (C / N)) - 1, or in period 0 when c is at or before E - C, and in period N - 1 at most. A
+    later frame in a period replaces an earlier one. A period without a frame is 0 on both channels. The frames counted
+    after E wait for the next block.
 
 Other registers keep what's written to them. A player may skip the iterations of a three-instruction loop that loads a
 word from memory, compares it and branches back while it's unchanged. It may skip them up to the next interrupt check.
@@ -495,6 +533,34 @@ sndActivateStudioEx, sndAddStudioInput and sndRemoveStudioInput, the addresses o
 volumes of the options for them, the number of calls of sndVolume, and three calls of three words each: the volume, the
 time and the group.
 
+The driver of Geist also plays the streams of the cutscenes, a sound of kind 2 in the catalogue (see "MusyX
+catalogue"). It starts the video interface through VIInit. The game's code allocates its buffers from the OS's current
+heap. The driver therefore creates that heap in its arena through OSInitAlloc, OSCreateHeap and OSSetCurrentHeap. It
+then calls the set-ups of the game's streams. It loads the SLT table of the sound's level into the game's slot and asks
+the game to preload the stream, as the level scripts do. It starts the preloaded stream as the start of a cutscene does:
+the stream manager's open ends the preload, and the manager starts the A stream. The driver leaves out the cutscene's R
+streams. Those move the level's objects. Once a frame, the driver waits for a retrace and calls the game's reader of the
+disc's streams and the update of its stream manager, each with the frame's time in milliseconds in f1. The game
+allocates MusyX's two streams once the first 8 sectors are in. The stream plays to the end of its data. The manager then
+frees MusyX's streams and sets its handle to -1. The driver then reports that the sound has finished. The parameter
+block of the driver contains 21 more words after those of the studios: the addresses of VIInit and VIWaitForRetrace, the
+retraces of a frame, the frame's time as the bits of a float, the addresses of OSInitAlloc, OSCreateHeap and
+OSSetCurrentHeap, the size of the heap, five set-ups, the addresses of the table's load, the table's slot and the play,
+the addresses of the open and the start of the stream manager, the address of the manager's handle, and the addresses of
+the reader and the update.
+
+The driver of Geist also plays the drive's audio streams that a level's script plays, a sound of kind 3 in the
+catalogue: the music of the menu. The sound's program, `MusyX/<number>.dtk`, lists the messages that the script sends to
+the game's sound system (see "MusyX catalogue"). The driver starts the video interface and calls the game's set-up of
+its sound system. The set-up registers the system and starts libdtk. The driver registers a handler for the script's
+object, reports that the sound plays, and runs the program's first case at the next video field. libdtk queues each
+track, and the drive streams the track's ADP file to the audio interface. At the end of a track, the game's handler
+sends the track's event to the script's object. Once a frame, the driver runs the cases of those events, then the cases
+of the timers whose time has passed. A timer counts video fields. The driver never reports that the sound has finished.
+The parameter block of the driver contains 5 more words after those of the streams of the cutscenes: the address of the
+set-up of the sound system, of the function that sends a message and of the function that registers a system's handler,
+the ID of the sound system's object and the ID of the script's object. The program's file fails as step 80 to 83.
+
 The parameter block of every driver is at **0x81700010**. Its words are big-endian:
 
 ```
@@ -658,13 +724,13 @@ directory) and `MusyX/0.samp` (the samples). The file of a song is `MusyX/<numbe
 The entry of a sound:
 
 ```
-0x00  u8   kind: 0 for a song, 1 for an effect
+0x00  u8   kind: 0 for a song, 1 for an effect, 2 for a stream of a level, 3 for the drive's audio streams of a script
 0x01  u8   volume, or 0xFF for MusyX's default
 0x02  u8   an effect's pan, or 0xFF for MusyX's default
 0x03  u8   studio
-0x04  u16  MusyX's ID: a song's ID (its MIDI set-up) or an effect's ID
-0x06  u16  a song's group, for sndSeqPlayEx
-0x08  u16  the number of the song's file, or 0xFFFF for none
+0x04  u16  MusyX's ID: a song's ID (its MIDI set-up) or an effect's ID. The low half of a stream's ID
+0x06  u16  a song's group, for sndSeqPlayEx. The high half of a stream's ID
+0x08  u16  the number of the song's file, or 0xFFFF for none. The number of a stream's SLT table or of a program
 0x0A  u16  the sound's first group entry
 0x0C  u16  the number of the sound's group entries
 0x0E  u16  the sound's first word
@@ -684,6 +750,30 @@ reads the controller settings of a song. Bits 16 to 23 of the first value then c
 sets them through sndSeqCntrl, in their order, at the time after the start of the song that the parameters of the driver
 set.
 
+Only `driver/musyx_studios.c` plays streams. A stream's ID is the ID of an A stream in the SLT table of its level. The
+table is the file `MusyX/<number>.slt` of the library, a copy of the table in the level's script. The words of a stream
+set the volume of the game's options for the streams. A stream has no group entries.
+
+Only `driver/musyx_studios.c` plays the drive's audio streams. Such a sound has no group entries and no words. Its
+program is the file `MusyX/<number>.dtk` of the library. The `.minigcsf` of the sound contains the ADP files of its
+tracks, whole, as `FILE` chunks at their paths on the disc, and a process descriptor with flag bit 1. The library
+contains no ADP file. The program's values are big-endian:
+
+```
+0x00  u32  the number of steps
+0x04  u32  the case that starts the program
+0x08       the steps, 16 bytes each:
+  +0x0  u32  the case: the event that runs the step
+  +0x4  u32  the message to the sound system, or 0 for a timer
+  +0x8  u32  the argument: the offset of the track's path in the program for 0x2403 (add a track), the number of the
+             step that added the track for 0x2404 (remove a track), the milliseconds of a timer, or 0
+  +0xC  u32  the event that the track sends at its end (0x2403), or that the timer sends
+then       the tracks' paths, each ended by a zero
+```
+
+The driver sends each message to the sound system with four argument words: 0, then the address of the track's path
+for 0x2403, the track's handle for 0x2404 or 0 for the others, then the ID of the script's object and the step's event.
+
 The library has a file for every set and every song. Besides the catalogue, the driver reads only the sets of the groups
 of a sound and the file of its song. A set or a song that no sound of the rip uses contains only zeros. Its files keep
 their sizes. The file table of the disc and the places of the other files on the disc then stay the same. The sounds of
@@ -696,9 +786,9 @@ The standard PSF tags apply: `title`, `artist`, `game`, `year`, `genre`, `commen
 `volume`, `_lib`, `_libN`. `gcsfby` credits the ripper. The ripper also writes `gcsf_sound` with the name of the sound
 from the sound table of the game, and `gcsf_mode` with the value `game`.
 
-`length` and `fade` count time at the reported rate of 32,028 Hz: a player plays `length` × 32,028 stereo samples
-before the fade. They count from the first sound: the first stereo sample of the player's output that isn't 0 on
-either channel. A player that skips the silence before the first sound starts there.
+`length` and `fade` count time at the reported rate of 32,028 Hz, or 48,042 Hz for a set with flag bit 1: a player
+plays `length` × the rate stereo samples before the fade. They count from the first sound: the first stereo sample of
+the player's output that isn't 0 on either channel. A player that skips the silence before the first sound starts there.
 
 The ripper writes `length` as `m:ss.mmm` and `fade` as whole seconds. A sound that loops gets `length` at the end of its
 second pass and `fade=7`, with `loop_start` and `loop_length`: the time to the start of the loop and the length of one
@@ -706,9 +796,10 @@ pass, both `m:ss.mmm` and counted from the first sound. `length` is `loop_start`
 that starts before the first sound gets `loop_start=0:00.000`, and `length` is then shorter by the time before the first
 sound. So does a loop with no intro whose first pass is up to 50 ms shorter than the next. Its `loop_length` is the
 second pass. The later passes repeat that pass. A sound whose tracks loop at different lengths, and a sound that holds,
-get the fade of a loop without the loop tags. A sound that ends gets `length` at its last sound and `fade=1`. A sound
-still playing at the ripper's limit gets `length=10:00.000` and the fade of a loop. A player can read the loop tags to
-play another number of passes.
+get the fade of a loop without the loop tags. A sound that ends gets `length` at its last sound and `fade=1`. So does a
+stream of Geist: it ends at the end of its data. A sound of the drive's audio streams counts time at 48,042 Hz, and gets
+the tags of a loop. A sound still playing at the ripper's limit gets `length=10:00.000` and the fade of a loop. A player
+can read the loop tags to play another number of passes.
 
 `gcsf_var` sets ports of the sound before the sound starts. Some effects read a value that the game code puts on a port
 when it starts them, such as the material of the ground under a footstep. They play nothing, or another variant, without
@@ -1672,9 +1763,40 @@ The set-up of the game (0x801719BC) activates studios 1 and 2 and feeds them int
 the inputs: 64 for the music and 85 for the effects by default. The function 0x801740EC puts the MusyX high-quality
 reverb on aux A of studio 1, and a reverb of the game on aux A of studio 2. The driver makes the same calls (see
 "Driver"). A rip plays no room: a level can change the reverb of studio 2 through a preset of the game, and the rips
-keep the default preset. The game streams the music of its menu (`Audio/*.adp`) and of its cutscenes
-(`<level>/<level>.SDF_GC`). The rips leave the streams out. The files `<level>/CubeSPD.SPD` and `.SPT` contain samples
-that no code of the game names. The rips leave them out too.
+keep the default preset. The game streams the music of its menu (`Audio/*.adp`) through the disc drive (see below). The
+files `<level>/CubeSPD.SPD` and `.SPT` contain samples that no code of the game names. The rips leave them
+out too.
+
+Geist streams the music of its cutscenes from each level's pack, `<level>/<level>.SDF_GC` (see ntdlib's
+`include/ntdlib/nspace/sdf_pack.h`). The level's script contains an SLT table, a chunk of type 0x18, that lists each
+stream's ID and its sectors in the pack (see ntdlib's `include/ntdlib/musyx/geist_levels.h`). An entry has an A stream,
+the music, and up to four R streams. The R streams move the level's objects. The 14 packs contain 144 A streams, of 119
+different contents: the channel headers and the DSP-ADPCM bytes. A rip contains each content once, at its first place in
+the order of the table of levels and then of the pack's sectors. `--list` names its other places. One stream has a name
+in main.dol, the name whose ID is the stream's: `01B_BossIntro`. Every other stream is named after the folder of its
+pack and its place in the pack from 00, for example `01A_X-00`. A stream plays if a level script plays or preloads one
+of its IDs (ntdlib's `ReadStreamCalls`), or if the game's code plays it. The code plays the two streams of the player's
+death. The streams that play follow the songs, and the four that nothing plays come last. The ripper plays those four
+through the same set-up. Every stream counts as music, and `--bgm` keeps it. A stream plays at the rate of its channel
+headers. Eight of the 144 A streams have 44,100 Hz, the others 32,000 Hz.
+
+A `.minigcsf` of a stream contains its level's pack as a `FILE` chunk, with zeros outside the bytes that the stream
+reads. The library contains no pack. The ripper plays each stream twice. The first play reads the pack from the disc,
+and the ripper records each read of the game's code. The kept bytes are those reads and the stream's sectors, each
+widened to whole sectors of 0x800 bytes. The second play reads the pack with zeros outside the kept bytes. A read
+outside them fails the rip of the stream. The second play gives the stream's length. A stream ends at the end of its
+data. Its `length` is at its last sound, with `fade=1`.
+
+The menu plays its music through the drive's audio stream (DTK). The menu's script (`mainmenu/mainmenu.OLC`) stops the
+tracks, removes them, queues `Audio/menuIntro.adp` with an event for its end and `Audio/menuloop.adp`, and plays them.
+At the intro's end, the script starts a timer of 500 ms. The timer's case removes the intro and repeats the loop alone.
+libdtk keeps the track that plays, and the loop then repeats. A rip contains two sounds after the songs:
+`menuIntro`, the intro then the loop, and `menuLoop`, the loop alone, as the game repeats it. No call of the game makes
+the loop the first track: libdtk refuses to remove the track that plays. `menuLoop` therefore runs the start's calls
+without the intro, with the repeat before the play. The ripper builds the programs from the calls of the scripts
+(ntdlib's `ReadStreamCalls`) and names each after its first track. Both count as music, and `--bgm` keeps them. Each
+plays at 48,042 Hz, with the silence of the drive between the tracks. A pass of the loop starts where the drive starts
+to read `menuloop.adp`. It contains the file's silence and the drive's gap at the restart: 49.956 s.
 
 ### Chord effects
 

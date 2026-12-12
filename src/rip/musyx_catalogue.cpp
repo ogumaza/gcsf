@@ -19,8 +19,10 @@
 #include "xsflib/bytes.h"
 
 #include "gcsf/format.h"
+#include "rip/drive_streams.h"
 #include "rip/rip.h"
 #include "rip/sound_libraries.h"
+#include "rip/streams.h"
 
 namespace gcsf::rip
 {
@@ -28,25 +30,51 @@ namespace
 {
 
 using ntdlib::musyx::CatalogueLayout;
+using ntdlib::musyx::ChorusSettings;
+using ntdlib::musyx::ReverbSettings;
 
-// The words that give a reverb its settings (MusyXReverb). SND_AUX_REVERBSTD holds them from 0x140: the coloration,
-// the mix, the time, the damping and the pre-delay, as floats. SND_AUX_REVERBHI holds them from 0x1C8, and the
-// crosstalk after them. A reverb at 0 has none.
-void AddReverb(std::vector<MusyXCatalogue::Write>& writes, const MusyXReverb& reverb)
+// The block of studio 0's aux effect `bus` (0 for aux A, 1 for aux B) in the game's memory: the one that the profile's
+// `params` give driver/musyx.c, or 0 for none.
+uint32_t AuxBlock(const GameProfile& profile, uint32_t bus)
+{
+    const uint32_t index = kMusyXAuxBlocks + bus;
+    return index < profile.params.size() ? profile.params[index] : 0;
+}
+
+// The words that give the reverb in `block` the settings `reverb`. SND_AUX_REVERBSTD holds them from 0x140: the
+// coloration, the mix, the time, the damping and the pre-delay, as floats. SND_AUX_REVERBHI holds them from 0x1C8, and
+// the crosstalk after them. A reverb without a block or without settings gets no words.
+void AddReverb(std::vector<MusyXCatalogue::Write>& writes, uint32_t block, const std::optional<ReverbSettings>& reverb)
 {
     constexpr uint32_t kStandardSettings = 0x140, kHighSettings = 0x1c8;
-    if (reverb.block == 0)
+    if (block == 0 || !reverb)
     {
         return;
     }
 
-    const float settings[] = {reverb.coloration, reverb.mix,       reverb.time,
-                              reverb.damping,    reverb.pre_delay, reverb.crosstalk};
-    const uint32_t at = reverb.block + (reverb.high ? kHighSettings : kStandardSettings);
-    const std::size_t count = std::size(settings) - (reverb.high ? 0 : 1);
+    const float settings[] = {reverb->coloration, reverb->mix,       reverb->time,
+                              reverb->damping,    reverb->pre_delay, reverb->crosstalk};
+    const uint32_t at = block + (reverb->standard ? kStandardSettings : kHighSettings);
+    const std::size_t count = std::size(settings) - (reverb->standard ? 1 : 0);
     for (std::size_t i = 0; i < count; i++)
     {
         writes.push_back({at + static_cast<uint32_t>(i) * 4, std::bit_cast<uint32_t>(settings[i])});
+    }
+}
+
+// The words that give the chorus in `block` the settings `chorus`. SND_AUX_CHORUS holds them from 0x90: the base delay,
+// the variation and the period, as words. A chorus without a block or without settings gets no words.
+void AddChorus(std::vector<MusyXCatalogue::Write>& writes, uint32_t block, const std::optional<ChorusSettings>& chorus)
+{
+    constexpr uint32_t kChorusSettings = 0x90;
+    if (block == 0 || !chorus)
+    {
+        return;
+    }
+
+    for (uint32_t i = 0; i < chorus->size(); i++)
+    {
+        writes.push_back({block + kChorusSettings + i * 4, (*chorus)[i]});
     }
 }
 
@@ -57,20 +85,10 @@ uint32_t MusyXParameter(uint32_t index)
     return DriverBlock::kAddress + DriverBlock::kProfileOffset + index * 4;
 }
 
-// The writes that a sound of the catalogue plays with: the profile's musyx_writes, then the settings of aux A's
-// reverb `aux_a` and of aux B's (GameProfile::reverbs).
-std::vector<MusyXCatalogue::Write> SoundWrites(const GameProfile& profile, const MusyXReverb& aux_a)
+// The module of `catalogue` that plays `sound`, or nullptr for a game whose catalogue has no modules.
+const ntdlib::musyx::Module* ModuleOf(const ntdlib::musyx::Catalogue& catalogue, const ntdlib::musyx::Sound& sound)
 {
-    std::vector<MusyXCatalogue::Write> writes;
-    for (const auto& [address, value] : profile.musyx_writes)
-    {
-        writes.push_back({address, value});
-    }
-
-    AddReverb(writes, aux_a);
-    AddReverb(writes, profile.reverbs[1]);
-
-    return writes;
+    return sound.module < catalogue.modules.size() ? &catalogue.modules[sound.module] : nullptr;
 }
 
 // The words that make the driver set every group's volume to `volume` after the start-up's sndVolume(127, 0, 0xFF)
@@ -91,16 +109,16 @@ std::vector<MusyXCatalogue::Write> PuzzleMasterVolume(uint8_t volume, bool music
 
 // The words that set up studio 0's aux effects as a module of Nintendo Puzzle Collection does (ntdlib::musyx::Module).
 // The profile's `params` give aux A MusyX's high-quality reverb and aux B MusyX's chorus. The words write the settings
-// of `reverb`. They write the settings of `chorus` into aux B's block. A standard reverb on aux A takes the callback
-// and the preparation in the profile's `standard_reverb`. Without a chorus, aux B has no effect. The words for a
-// standard reverb and for no chorus change the driver's parameters (kMusyXAuxCallbacks).
-std::vector<MusyXCatalogue::Write> PuzzleAuxWrites(const GameProfile& profile, const MusyXReverb& reverb,
-                                                   const std::optional<ntdlib::musyx::ChorusSettings>& chorus)
+// of `reverb` into aux A's block, and the settings of `chorus` into aux B's block. A standard reverb on aux A takes the
+// callback and the preparation in the profile's `standard_reverb`. Without a chorus, aux B has no effect. The words for
+// a standard reverb and for no chorus change the driver's parameters (kMusyXAuxCallbacks).
+std::vector<MusyXCatalogue::Write> PuzzleAuxWrites(const GameProfile& profile,
+                                                   const std::optional<ReverbSettings>& reverb,
+                                                   const std::optional<ChorusSettings>& chorus)
 {
-    constexpr uint32_t kChorusSettings = 0x90;
     std::vector<MusyXCatalogue::Write> writes;
-    AddReverb(writes, reverb);
-    if (!reverb.high)
+    AddReverb(writes, AuxBlock(profile, 0), reverb);
+    if (reverb && reverb->standard)
     {
         writes.push_back({MusyXParameter(kMusyXAuxCallbacks), profile.standard_reverb[0]});
         writes.push_back({MusyXParameter(kMusyXAuxPreparations), profile.standard_reverb[1]});
@@ -108,11 +126,7 @@ std::vector<MusyXCatalogue::Write> PuzzleAuxWrites(const GameProfile& profile, c
 
     if (chorus)
     {
-        const uint32_t block = profile.params.at(kMusyXAuxBlocks + 1);
-        for (uint32_t i = 0; i < chorus->size(); i++)
-        {
-            writes.push_back({block + kChorusSettings + i * 4, (*chorus)[i]});
-        }
+        AddChorus(writes, AuxBlock(profile, 1), chorus);
     }
     else
     {
@@ -179,24 +193,25 @@ ntdlib::musyx::CatalogueTables TablesOf(const GameProfile& profile)
             .song_volumes = profile.musyx_song_volumes};
 }
 
-// The words that `sound` plays with in a game whose sounds share one set-up of the aux effects. Aux A takes the
-// profile's reverbs[0], or `other_reverb` for a sound that the game gives the other reverb. A sound with settings for
-// the reverb gives them to reverbs[0]. An effect adds the profile's `musyx_effect_writes`. A song whose fade-in differs
-// from the profile's sets the driver's song_fade_in.
-std::vector<MusyXCatalogue::Write> CatalogueWrites(const GameProfile& profile, const ntdlib::musyx::Sound& sound)
+// The words that `sound` of `catalogue` plays with in a game whose sounds share one set-up of the aux effects: the
+// settings of aux B's chorus, the profile's `musyx_writes`, then the settings of aux A's reverb and of aux B's. Aux A
+// takes the reverb that the catalogue gives the sound (ntdlib::musyx::AuxReverb). The settings go into the blocks of
+// the aux effects in the profile's `params`. An effect adds the profile's `musyx_effect_writes`. A song whose fade-in
+// differs from the profile's sets the driver's song_fade_in.
+std::vector<MusyXCatalogue::Write> CatalogueWrites(const GameProfile& profile,
+                                                   const ntdlib::musyx::Catalogue& catalogue,
+                                                   const ntdlib::musyx::Sound& sound)
 {
-    MusyXReverb aux_a = sound.other_reverb ? profile.other_reverb : profile.reverbs[0];
-    if (sound.reverb)
+    const ntdlib::musyx::Module* module = ModuleOf(catalogue, sound);
+    std::vector<MusyXCatalogue::Write> writes;
+    AddChorus(writes, AuxBlock(profile, 1), module ? module->chorus : std::nullopt);
+    for (const auto& [address, value] : profile.musyx_writes)
     {
-        aux_a.coloration = sound.reverb->coloration;
-        aux_a.mix = sound.reverb->mix;
-        aux_a.time = sound.reverb->time;
-        aux_a.damping = sound.reverb->damping;
-        aux_a.pre_delay = sound.reverb->pre_delay;
-        aux_a.crosstalk = sound.reverb->crosstalk;
+        writes.push_back({address, value});
     }
 
-    std::vector<MusyXCatalogue::Write> writes = SoundWrites(profile, aux_a);
+    AddReverb(writes, AuxBlock(profile, 0), ntdlib::musyx::AuxReverb(catalogue, sound));
+    AddReverb(writes, AuxBlock(profile, 1), module ? module->aux_b_reverb : std::nullopt);
     if (sound.kind == ntdlib::musyx::SoundKind::kEffect)
     {
         for (const auto& [address, value] : profile.musyx_effect_writes)
@@ -216,15 +231,13 @@ std::vector<MusyXCatalogue::Write> CatalogueWrites(const GameProfile& profile, c
 
 // The words that `sound` of Nintendo Puzzle Collection plays with: the set-up of the aux effects of its module
 // `module`, then the module's limits of MusyX's voices, then the volume that the module gives every group and the
-// master volume that it gives the sound's kind. The profile's `params` give aux A the high-quality reverb of the
-// profile's reverbs[0]. A module that gives aux A the standard reverb takes the profile's `other_reverb`. The words
-// write the limits into MusyX's state, at the profile's `musyx_voice_limits`.
-std::vector<MusyXCatalogue::Write> PuzzleWrites(const GameProfile& profile, const ntdlib::musyx::Module& module,
-                                                const ntdlib::musyx::Sound& sound)
+// master volume that it gives the sound's kind. Aux A takes the reverb that the catalogue gives the sound
+// (ntdlib::musyx::AuxReverb). The words write the limits into MusyX's state, at the profile's `musyx_voice_limits`.
+std::vector<MusyXCatalogue::Write> PuzzleWrites(const GameProfile& profile, const ntdlib::musyx::Catalogue& catalogue,
+                                                const ntdlib::musyx::Module& module, const ntdlib::musyx::Sound& sound)
 {
-    const bool standard_reverb = module.reverb && module.reverb->standard;
     std::vector<MusyXCatalogue::Write> writes =
-        PuzzleAuxWrites(profile, standard_reverb ? profile.other_reverb : profile.reverbs[0], module.chorus);
+        PuzzleAuxWrites(profile, ntdlib::musyx::AuxReverb(catalogue, sound), module.chorus);
     if (module.voices)
     {
         const uint32_t limits = profile.params.at(kMusyXVoices) << 24 | module.voices->music << 16 |
@@ -282,6 +295,69 @@ MusyXCatalogue::Entry EntryOf(const GameProfile& profile, ntdlib::musyx::Sound s
     return entry;
 }
 
+// Adds the streams of the game's levels to `catalogue` (GameProfile::musyx_level_streams): the streams that play before
+// the first effect, the others at the end. Each stream's entry gives its ID in its halves, its SLT table in `song` and
+// the profile's words for streams.
+void AddLevelStreams(MusyXCatalogue& catalogue, const disc::GameFiles& game, const GameProfile& profile)
+{
+    LevelStreams streams = GatherLevelStreams(game, profile);
+    std::vector<MusyXCatalogue::Write> writes;
+    for (const auto& [address, value] : profile.musyx_stream_writes)
+    {
+        writes.push_back({address, value});
+    }
+
+    std::vector<MusyXCatalogue::Entry> played, unplayed;
+    for (LevelStream& stream : streams.streams)
+    {
+        MusyXCatalogue::Entry entry;
+        entry.label = std::move(stream.label);
+        entry.kind = MusyXCatalogue::Kind::kStream;
+        entry.id = static_cast<uint16_t>(stream.id);
+        entry.song_group = static_cast<uint16_t>(stream.id >> 16);
+        entry.song = static_cast<uint16_t>(stream.table);
+        entry.writes = writes;
+        entry.music = true;
+        const bool plays = stream.place.played;
+        entry.pack_stream = std::move(stream.place);
+        (plays ? played : unplayed).push_back(std::move(entry));
+    }
+
+    const auto first_effect =
+        std::find_if(catalogue.entries.begin(), catalogue.entries.end(),
+                     [](const MusyXCatalogue::Entry& e) { return e.kind == MusyXCatalogue::Kind::kEffect; });
+    catalogue.entries.insert(first_effect, std::make_move_iterator(played.begin()),
+                             std::make_move_iterator(played.end()));
+    catalogue.entries.insert(catalogue.entries.end(), std::make_move_iterator(unplayed.begin()),
+                             std::make_move_iterator(unplayed.end()));
+    catalogue.tables = std::move(streams.tables);
+    catalogue.warnings.insert(catalogue.warnings.end(), streams.warnings.begin(), streams.warnings.end());
+}
+
+// Adds the drive's audio streams that the levels' scripts play to `catalogue` (GameProfile::musyx_drive_streams),
+// after the songs. Each one's entry names its program in `song`. A drive stream is music.
+void AddDriveStreams(MusyXCatalogue& catalogue, const disc::GameFiles& game, const GameProfile& profile)
+{
+    std::vector<MusyXCatalogue::Entry> entries;
+    for (DriveStream& stream : GatherDriveStreams(game, profile, catalogue.warnings))
+    {
+        MusyXCatalogue::Entry entry;
+        entry.label = std::move(stream.program.label);
+        entry.kind = MusyXCatalogue::Kind::kDriveStream;
+        entry.song = static_cast<uint16_t>(catalogue.programs.size());
+        entry.music = true;
+        entry.drive_files = std::move(stream.files);
+        catalogue.programs.push_back(std::move(stream.program.file));
+        entries.push_back(std::move(entry));
+    }
+
+    const auto first_other =
+        std::find_if(catalogue.entries.begin(), catalogue.entries.end(),
+                     [](const MusyXCatalogue::Entry& e) { return e.kind != MusyXCatalogue::Kind::kSong; });
+    catalogue.entries.insert(first_other, std::make_move_iterator(entries.begin()),
+                             std::make_move_iterator(entries.end()));
+}
+
 } // namespace
 
 MusyXCatalogue GatherMusyX(const disc::GameFiles& game, const GameProfile& profile)
@@ -299,10 +375,21 @@ MusyXCatalogue GatherMusyX(const disc::GameFiles& game, const GameProfile& profi
     catalogue.warnings = std::move(read.warnings);
     for (ntdlib::musyx::Sound& sound : read.sounds)
     {
-        std::vector<MusyXCatalogue::Write> writes = *layout == CatalogueLayout::kPuzzleCollection
-                                                        ? PuzzleWrites(profile, read.modules.at(sound.module), sound)
-                                                        : CatalogueWrites(profile, sound);
+        std::vector<MusyXCatalogue::Write> writes =
+            *layout == CatalogueLayout::kPuzzleCollection
+                ? PuzzleWrites(profile, read, read.modules.at(sound.module), sound)
+                : CatalogueWrites(profile, read, sound);
         catalogue.entries.push_back(EntryOf(profile, std::move(sound), std::move(writes)));
+    }
+
+    if (profile.musyx_level_streams)
+    {
+        AddLevelStreams(catalogue, game, profile);
+    }
+
+    if (profile.musyx_drive_streams)
+    {
+        AddDriveStreams(catalogue, game, profile);
     }
 
     return catalogue;
@@ -441,8 +528,10 @@ MusyXFilesInUse FilesInUse(const MusyXCatalogue& catalogue, std::span<const uint
             }
         }
 
-        // An entry without a song holds kNoSong. That number is past the last song.
-        if (entry.song < use.songs.size())
+        // An entry without a song contains kNoSong. That number is past the last song. A stream's entry names its
+        // table, and a drive stream's its program.
+        const bool song = entry.kind == MusyXCatalogue::Kind::kSong || entry.kind == MusyXCatalogue::Kind::kEffect;
+        if (song && entry.song < use.songs.size())
         {
             use.songs[entry.song] = true;
         }

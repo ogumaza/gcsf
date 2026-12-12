@@ -27,6 +27,7 @@
 #include "xsflib/ascii.h"
 #include "xsflib/binary.h"
 #include "xsflib/bytes.h"
+#include "xsflib/player/player.h"
 #include "xsflib/rip/length.h"
 
 #include "gc/system.h"
@@ -393,6 +394,8 @@ std::vector<Sound> CatalogueSounds(const disc::GameFiles& game, const GameProfil
         const bool stream = song && std::find(streamed.begin(), streamed.end(), key) != streamed.end();
         const bool music = song ? !entry.sound_effect : entry.music;
         sounds.push_back({static_cast<uint32_t>(i), entry.label, music, stream});
+        sounds.back().pack_stream = entry.pack_stream;
+        sounds.back().drive_files = entry.drive_files;
     }
 
     return sounds;
@@ -428,6 +431,18 @@ std::optional<std::string> AddMusyXCatalogue(ProgramBuilder& program, const disc
         for (std::size_t i = 0; i < catalogue.songs.size(); i++)
         {
             add(static_cast<uint32_t>(i), ".sng", catalogue.songs[i], !use || use->songs[i]);
+        }
+
+        // The levels' SLT tables are small. The library contains each of them.
+        for (std::size_t i = 0; i < catalogue.tables.size(); i++)
+        {
+            program.AddFile(MusyXPath(static_cast<uint32_t>(i), ".slt"), catalogue.tables[i]);
+        }
+
+        // So are the drive streams' programs.
+        for (std::size_t i = 0; i < catalogue.programs.size(); i++)
+        {
+            program.AddFile(MusyXPath(static_cast<uint32_t>(i), ".dtk"), catalogue.programs[i]);
         }
     }
     catch (const xsflib::FormatError& e)
@@ -586,6 +601,33 @@ bool IsMusyXEffect(const LoadedSet& library, uint32_t id)
     const std::optional<CatalogueSound> sound = LibrarySound(library, id);
     return sound && sound->kind == MusyXCatalogue::Kind::kEffect;
 }
+
+// Whether sound `id` of the catalogue in `library` is a stream of a level.
+bool IsLevelStream(const LoadedSet& library, uint32_t id)
+{
+    const std::optional<CatalogueSound> sound = LibrarySound(library, id);
+    return sound && sound->kind == MusyXCatalogue::Kind::kStream;
+}
+
+// A stream of a level's cutscenes (see MeasuredSound and rip/streams.h). The stream plays until driver/musyx_studios.c
+// reports that it has finished: the game's stream manager has freed MusyX's streams at the end of the stream's data.
+// Silence inside the stream therefore doesn't end it. A stream doesn't loop.
+class LevelStream : public MeasuredSound
+{
+public:
+    using MeasuredSound::MeasuredSound;
+
+private:
+    bool Playing() override
+    {
+        return Word(DriverBlock::kAddress + DriverBlock::kStatusOffset) != xsflib::player::kDriverFinished;
+    }
+
+    bool Looped() override
+    {
+        return false;
+    }
+};
 
 // A MusyX effect (see MeasuredSound and MusyXVoices). The effect plays while one of MusyX's voices is busy: while its
 // synthesizer voice is in use, or while its DSP voice plays. A rip sends an effect no events, such as a key-off. A
@@ -780,6 +822,12 @@ private:
 std::optional<Timing> MeasureMusyXSound(Player& player, const GameProfile& profile, const LoadedSet& library,
                                         uint32_t id, xsflib::rip::Limit limit)
 {
+    if (IsLevelStream(library, id))
+    {
+        LevelStream stream(player);
+        return MeasureSound(stream, limit);
+    }
+
     if (IsMusyXEffect(library, id) || (id & profile.musyx_effect_bit) != 0)
     {
         if (profile.musyx_voices.count == 0)

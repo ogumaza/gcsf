@@ -52,10 +52,14 @@ struct MusyXCatalogue
         uint8_t channel = 0;
     };
 
+    // A stream is a stream of a level's cutscenes (see rip/streams.h), and a drive stream the drive's audio streams
+    // that a level's script plays (see rip/drive_streams.h). driver/musyx_studios.c plays both.
     enum class Kind : uint8_t
     {
         kSong = 0,
         kEffect = 1,
+        kStream = 2,
+        kDriveStream = 3,
     };
 
     // A sound: its label, what MusyX plays, the groups that it pushes first, its words, and its controllers.
@@ -68,14 +72,17 @@ struct MusyXCatalogue
         uint8_t volume = kDefaultVolume;
         uint8_t pan = kDefaultPan;
         uint8_t studio = 0;
-        uint16_t id = 0;         // MusyX's song ID or effect ID
-        uint16_t song_group = 0; // a song's group, which sndSeqPlayEx takes
-        uint16_t song = kNoSong; // the song's file in `songs`
+        uint16_t id = 0;         // MusyX's song ID or effect ID, or the low half of a stream's ID
+        uint16_t song_group = 0; // a song's group for sndSeqPlayEx, or the high half of a stream's ID
+        uint16_t song = kNoSong; // the song's file in `songs`, a stream's SLT table in `tables`, or a drive stream's
+                                 // program in `programs`
         std::vector<Group> groups;
         std::vector<Write> writes;
         std::vector<Control> controls;
         bool music = false;
         bool sound_effect = false;
+        std::optional<PackStream> pack_stream; // a stream's place in its pack (Sound::pack_stream)
+        std::vector<std::string> drive_files;  // a drive stream's ADP files (Sound::drive_files)
     };
 
     // The volume and the pan that leave a sound at MusyX's defaults, and a song number that means no song.
@@ -85,6 +92,8 @@ struct MusyXCatalogue
 
     std::vector<FileSet> sets;
     std::vector<std::vector<uint8_t>> songs;
+    std::vector<std::vector<uint8_t>> tables;   // the levels' SLT tables that the streams' entries name
+    std::vector<std::vector<uint8_t>> programs; // the drive streams' programs that their entries name
     std::vector<Entry> entries;
 
     // What the reader of the game's files leaves out of the sounds' settings (ntdlib's Catalogue::warnings).
@@ -123,8 +132,8 @@ struct MusyXFilesInUse
 // files. The driver reads no other set or song for them. A number outside the catalogue uses none.
 MusyXFilesInUse FilesInUse(const MusyXCatalogue& catalogue, std::span<const uint32_t> sounds);
 
-// The path of a file set's file or a song's file in the library: "MusyX/", the number, and the extension (".proj",
-// ".pool", ".sdir", ".samp" or ".sng").
+// The path of a file set's file, a song's file, an SLT table or a drive stream's program in the library: "MusyX/", the
+// number, and the extension (".proj", ".pool", ".sdir", ".samp", ".sng", ".slt" or ".dtk").
 std::string MusyXPath(uint32_t number, const char* extension);
 
 // How the tracks of a MusyX song loop. A song whose info word, at 0x10 in its SNG file, has bit 31 set puts each of its

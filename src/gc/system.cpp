@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <vector>
 
 #include "ntdlib/ppc/cpu.h"
 #include "ntdlib/types.h"
@@ -28,10 +30,11 @@ constexpr uint32_t kHardwareBlock = 0x0c000000;
 constexpr uint32_t kGraphicsFifo = 0x8000;
 constexpr uint32_t kGraphicsFifoEnd = 0x9000;
 
-// The processor interface's interrupt causes: DI (2), EXI (4), DSP (6), VI (8), and the reset switch's state (16: not
-// pressed).
+// The processor interface's interrupt causes: DI (2), EXI (4), AI (5), DSP (6), VI (8), and the reset switch's state
+// (16: not pressed).
 constexpr uint32_t kCauseDi = 1u << 2;
 constexpr uint32_t kCauseExi = 1u << 4;
+constexpr uint32_t kCauseAi = 1u << 5;
 constexpr uint32_t kCauseDsp = 1u << 6;
 constexpr uint32_t kCauseVi = 1u << 8;
 constexpr uint32_t kResetSwitchUp = 1u << 16;
@@ -58,6 +61,7 @@ void System::Start(uint32_t entry)
     LoadBootInfo(
         {.arena_top = kArenaTop, .console_type = kRetailConsole, .bus_clock = kBusClock, .cpu_clock = kCpuClock});
     StartCpu(entry);
+    disc_interface_.Boot();
 }
 
 System::Snapshot System::Save(const Snapshot* previous) const
@@ -75,13 +79,15 @@ void System::Restore(const Snapshot& snapshot)
 
 uint64_t System::NextEvent() const
 {
-    return std::min({dsp_interface_.NextEvent(), disc_interface_.NextEvent(), vi_next_field_});
+    return std::min({dsp_interface_.NextEvent(), disc_interface_.NextEvent(), stream_.NextEvent(ai_), vi_next_field_});
 }
 
 void System::Advance()
 {
+    // The stream counts up to the drive's event before the event changes the stream.
     const uint64_t now = cpu_.Cycles();
     dsp_interface_.Advance(now);
+    stream_.Advance(ai_, disc_interface_, now);
     disc_interface_.Advance(now);
     while (now >= vi_next_field_)
     {
@@ -90,6 +96,17 @@ void System::Advance()
     }
 
     UpdateInterrupt();
+}
+
+void System::MixAudio(std::span<const uint8_t, 32> block, std::vector<int16_t>& out)
+{
+    stream_.MixBlock(ai_, disc_interface_, block, ntdlib::flipper::AiBlockDue(dsp_interface_),
+                     ntdlib::flipper::AiBlockCycles(dsp_interface_), out);
+}
+
+bool System::InAudioInterface(uint32_t offset)
+{
+    return offset >= kAudioInterface && offset < kAudioInterfaceEnd;
 }
 
 void System::Field()
@@ -124,8 +141,13 @@ bool System::ReadIo(ntdlib::PAddr address, int size, uint32_t& value)
     }
 
     // MachineBase handles the blocks that the GameCube shares with the Wii. The disc interface and the graphics FIFO
-    // are handled here.
+    // are handled here. The stream counts up to an access of the audio interface first.
     const uint32_t offset = address & 0xffff;
+    if (InAudioInterface(offset))
+    {
+        stream_.Advance(ai_, disc_interface_, cpu_.Cycles());
+    }
+
     value = 0;
     std::optional<bool> known = ReadShared(offset, size, value);
     if (!known && offset >= kDiscInterface && offset < kSerialInterface)
@@ -159,9 +181,19 @@ bool System::WriteIo(ntdlib::PAddr address, int size, uint32_t value)
         return false;
     }
 
+    // The stream counts up to a write of the audio interface, and on from the counter's value after it.
     const uint32_t offset = address & 0xffff;
+    if (InAudioInterface(offset))
+    {
+        stream_.Advance(ai_, disc_interface_, cpu_.Cycles());
+    }
+
     std::optional<bool> known = WriteShared(offset, size, value);
-    if (!known && offset >= kDiscInterface && offset < kSerialInterface)
+    if (known && InAudioInterface(offset))
+    {
+        stream_.Sync(ai_);
+    }
+    else if (!known && offset >= kDiscInterface && offset < kSerialInterface)
     {
         // The SDK writes these registers whole. A narrower write is reported and ignored.
         known = size == 4;
@@ -189,6 +221,7 @@ uint32_t System::InterruptCauses() const
     uint32_t causes = kResetSwitchUp;
     causes |= disc_interface_.InterruptPending() ? kCauseDi : 0;
     causes |= exi_.InterruptPending() ? kCauseExi : 0;
+    causes |= ai_.InterruptPending() ? kCauseAi : 0;
     causes |= dsp_interface_.InterruptPending() ? kCauseDsp : 0;
     causes |= DisplayInterruptPending() ? kCauseVi : 0;
 

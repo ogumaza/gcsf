@@ -5,7 +5,9 @@
 #include "gcsf/player.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -62,6 +64,30 @@ void SetPorts(MainMemory& memory, const Tags& tags)
 
 } // namespace
 
+// The set's disc as the system reads it. Each read goes to the tool that watches the reads, if one does.
+class Player::WatchedDisc final : public ntdlib::flipper::Disc
+{
+public:
+    WatchedDisc(ntdlib::flipper::FileDisc& disc, const std::function<void(uint64_t, std::size_t)>& watch)
+        : disc_(disc), watch_(watch)
+    {
+    }
+
+    bool Read(uint64_t offset, void* out, std::size_t size) override
+    {
+        if (watch_)
+        {
+            watch_(offset, size);
+        }
+
+        return disc_.Read(offset, out, size);
+    }
+
+private:
+    ntdlib::flipper::FileDisc& disc_;
+    const std::function<void(uint64_t, std::size_t)>& watch_;
+};
+
 // The emulation's part of a snapshot.
 struct Player::SourceSnapshot
 {
@@ -75,7 +101,13 @@ Player::~Player() = default;
 void Player::Unload()
 {
     system_.reset();
+    watched_disc_.reset();
     disc_.reset();
+}
+
+std::optional<uint64_t> Player::DiscFileOffset(const std::string& path) const
+{
+    return disc_ ? disc_->FileOffset(path) : std::nullopt;
 }
 
 uint32_t Player::DriverStatus() const
@@ -94,7 +126,8 @@ bool Player::StartSource()
     system_.reset();
     disc_ = ntdlib::flipper::DiscFromFiles(set_.files, kDiscHeaderPath, ntdlib::disc::kGameCubeMagicOffset,
                                            ntdlib::disc::kGameCubeMagic, 1);
-    system_ = std::make_unique<gc::System>(*disc_);
+    watched_disc_ = std::make_unique<WatchedDisc>(*disc_, watch_reads_);
+    system_ = std::make_unique<gc::System>(*watched_disc_);
 
     // The set's memory and the ports that its tag sets, then the boot.
     if (!ntdlib::flipper::LoadMemChunks(system_->Memory(), set_.memory))
@@ -107,10 +140,21 @@ bool Player::StartSource()
     const ProcessDescriptor& d = *set_.descriptor;
     system_->Start(d.entry);
     output_.clear();
-    system_->DspRegisters().on_audio = [this](std::span<const uint8_t, 32> block)
+    if (d.flags & kFlagDriveStream)
     {
-        ntdlib::flipper::AppendAudioBlock(output_, block);
-    };
+        system_->SetStreamMixing(true);
+        system_->DspRegisters().on_audio = [this](std::span<const uint8_t, 32> block)
+        {
+            system_->MixAudio(block, output_);
+        };
+    }
+    else
+    {
+        system_->DspRegisters().on_audio = [this](std::span<const uint8_t, 32> block)
+        {
+            ntdlib::flipper::AppendAudioBlock(output_, block);
+        };
+    }
 
     if (prepare_game_)
     {
@@ -119,6 +163,11 @@ bool Player::StartSource()
 
     // Run until the driver reports that the sound plays. Discard the silence before that point.
     return RunUntilSoundPlays(kBootTimeout);
+}
+
+int Player::SampleRate() const
+{
+    return set_.descriptor && (set_.descriptor->flags & kFlagDriveStream) ? kDriveStreamSampleRate : kPlayerSampleRate;
 }
 
 bool Player::RunStep()
