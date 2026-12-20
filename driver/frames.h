@@ -2,9 +2,9 @@
 
 /*
  * The wait and the failure of a driver that runs the game's frames itself: four_swords.c, wind_waker.c,
- * luigis_mansion.c, super_mario_sunshine.c, pikmin.c, jungle_beat.c, double_dash.c, pikmin2.c, pacman_vs.c and
- * collectors_edition.c. A driver includes this file after `driver_params`. Its Params hold `status`, `frame_retraces`
- * and `vi_wait_for_retrace`.
+ * luigis_mansion.c, super_mario_sunshine.c, pikmin.c, jungle_beat.c, double_dash.c, pikmin2.c, pacman_vs.c,
+ * collectors_edition.c and pokemon_box.c. A driver includes this file after `driver_params`. Its Params hold
+ * `status`, `frame_retraces` and `vi_wait_for_retrace`.
  */
 
 #ifndef GCSF_DRIVER_FRAMES_H

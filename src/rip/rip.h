@@ -98,6 +98,9 @@ enum class Driver : uint8_t
     // own. The driver activates the studios and feeds them into studio 0 as the game's set-up does
     // (GameProfile::musyx_song_studio and musyx_effect_studio).
     kMusyXStudios,
+    // driver/pokemon_box.c: Pokémon Box: Ruby and Sapphire's sound system and sound manager over the SDK's MIDI
+    // sequencer. The sound manager loads every song's samples.
+    kPokemonBox,
 };
 
 // Where a game for driver/musyx.c keeps its MusyX files. The ripper gathers them into the catalogue of the game's
@@ -201,6 +204,9 @@ enum class SoundLibrary : uint8_t
     // HAL Laboratory's sound library: a script for each effect in a file of scripts, and the effects' samples in a
     // bank file
     kHal,
+    // The SDK's MIDI sequencer and synthesizer: songs in Standard MIDI Files, their instruments in wavetables and their
+    // samples in files that the game loads into ARAM. A song table in the game's code names each song's files.
+    kSyn,
 };
 
 // A Jac game's pieces in parts and its effects (ntdlib/jaudio/jac_effects.h).
@@ -665,6 +671,11 @@ struct GameProfile
     // group's first effect, and the fourth gives each effect's script, as an offset in the file. An effect's ID is its
     // group in bits 16 to 31 and its place in the group in the low 16 bits. The game's C header at `sound_names`
     // defines a name for an effect's ID. A game with no header (nullptr) names none.
+
+    // A game with the SDK's MIDI sequencer (SoundLibrary::kSyn) has a syn::Game in ntdlib for its main.dol, which names
+    // its sound files and gives its song table. A song's ID is its number in the table. The CPU reaches `syn_loop`
+    // each time a song's track goes back to the start of its loop.
+    uint32_t syn_loop = 0;
 };
 
 // The first number of a Red game's effect in a SEP file (see GameProfile::effect_folder). The game's function that

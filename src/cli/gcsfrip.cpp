@@ -63,36 +63,6 @@ namespace fs = std::filesystem;
 namespace
 {
 
-constexpr char kUsage[] =
-    "usage: gcsfrip [options] <input> [<input> ...]\n"
-    "\n"
-    "Rips each input into a .gcsflib and a .minigcsf per sound. The output folder is next to the\n"
-    "input and has the input's name with \"_gcsf\" added. An input is a GameCube disc image (ISO,\n"
-    "NKit, RVZ, WIA, GCZ, CISO or WDF) or an extracted disc. A game requires a driver profile.\n"
-    "You can also drop files on the program. Sounds that make no sound are listed and skipped.\n"
-    "Sequences that no sound of the game plays are ripped as music too. Streams are left out,\n"
-    "except the music of Geist's cutscenes and menu.\n"
-    "\n"
-    "options:\n"
-    "  -o, --output DIR     put the rips in DIR\n"
-    "  --list               only list a game's sounds and whether it has a driver profile\n"
-    "  --only REGEX         rip only the sounds whose label matches\n"
-    "  --bgm                rip only the music: the sounds in the sound table's BGM section, and\n"
-    "                       the effects that a game plays as music\n"
-    "  --no-length          skip length analysis and omit length and fade tags. The analysis also\n"
-    "                       finds the sounds that make no sound.\n"
-    "  --sound-files DIR    play another release's sound files with the input's code. DIR holds\n"
-    "                       that release's files: an extracted disc, a title's folder, or only\n"
-    "                       the sound files. Twilight Princess's Wii and Wii U releases work.\n"
-    "                       So does The Wind Waker HD.\n"
-    "  --jobs N             the number of length analyses that run at once (default: the number\n"
-    "                       of CPU threads, and at most 8 in a 32-bit build)\n"
-    "  --game NAME, --artist NAME, --year YEAR, --copyright TEXT, --by NAME\n"
-    "                       tags (the game defaults to the title in the disc header, or else to\n"
-    "                       the input's name)\n"
-    "  --version            show the version\n"
-    "  -h, --help           show this help\n";
-
 // GCSF's rip tool has the options that every rip tool has (xsflib/cli/rip.h), and --sound-files.
 struct Options : xsflib::cli::RipOptions
 {
@@ -744,9 +714,8 @@ int WriteRip(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         return 1;
     }
 
-    std::fprintf(stderr, "%zu %s written%s\n", jobs.size(), jobs.size() == 1 ? "sound" : "sounds",
-                 xsflib::cli::SkippedText(0, "", silent, "").c_str());
-    xsflib::rip::ReportOutput(out_dir);
+    xsflib::cli::ReportRip(input, out_dir, jobs.size(), "minigcsf",
+                           xsflib::cli::SkippedText({{silent, xsflib::cli::kNoSound}}, "sound"));
 
     return 0;
 }
@@ -854,7 +823,22 @@ int main(int argc, char** argv)
     xsflib::cli::RipTool<Options> tool;
     tool.name = "gcsfrip";
     tool.version = GCSF_VERSION;
-    tool.usage = kUsage;
+    tool.suffix = "_gcsf";
+    tool.description = {
+        "Rips each input into a .gcsflib and a .minigcsf for each sound. An input is a GameCube disc image (ISO, NKit, "
+        "RVZ, WIA, GCZ, CISO or WDF) or an extracted disc. A game requires a driver profile. Sounds that make no sound "
+        "are listed and skipped. Sequences that no sound of the game plays are ripped as music too. Streams are left "
+        "out, except Geist's cutscene streams and the music of its menu."};
+    tool.list_help = "a game's sounds and whether it has a driver profile";
+    tool.bgm_help = ": the sounds in the sound table's BGM section, and the effects that a game plays as music";
+    tool.no_length_help = ". The analysis also finds the sounds that make no sound.";
+    tool.game_default = "the title in the disc header, or else the input's name";
+    tool.options = {
+        {"--sound-files DIR",
+         "play another release's sound files with the input's code. DIR contains that release's files: an extracted "
+         "disc, a title's folder, or only the sound files. Twilight Princess's Wii and Wii U releases work. So does "
+         "The Wind Waker HD."},
+    };
     tool.modes = false;
     tool.archives = false;
     // Each analysis emulates 40 MiB of main memory and ARAM. A 32-bit build has only 2 GiB of address space. It runs at

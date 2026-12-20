@@ -1276,9 +1276,9 @@ const GameProfile kNdDemoDisc = {
 // Geist (USA, disc version 0). Its sound library is MusyX 2.0, the build of Metroid Prime 2's, under n-Space's sound
 // engine. The game plays its songs on studio 1 and its effects on studio 2. One sample file, Fear.samp, contains every
 // sample of the game, more than fits in main memory. The game hands MusyX the samples a chunk at a time, through
-// MusyX's upload callback. A rip does the same through driver/musyx_studios.c. The music of the cutscenes is a stream
-// in each level's pack. A rip plays each one through the game's code (rip/streams.h). The menu's music is the disc
-// drive's audio stream (DTK) of two ADP files, an intro and a loop. A rip plays them through the game's code too
+// MusyX's upload callback. A rip does the same through driver/musyx_studios.c. The whole sound of each cutscene is a
+// stream in the level's pack. A rip plays each one through the game's code (rip/streams.h). The menu's music is the
+// disc drive's audio stream (DTK) of two ADP files, an intro and a loop. A rip plays them through the game's code too
 // (rip/drive_streams.h).
 //
 // The game's start-up (0x8000B034) calls DVDInit (0x8000B064), initialises the ARAM with a stack of 10 entries at

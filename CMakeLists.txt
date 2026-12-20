@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
+include(externals/xsflib/cmake/XsflibDeploymentTarget.cmake OPTIONAL)
 # Shared version for gcsfrip, gcsfplay, the foobar2000 component, the XMPlay plugin, Windows file properties and macOS
 # bundles (xsflib_add_version below). For a release, update it here and add notes in docs/release-notes/.
-project(gcsf VERSION 1.15.0 LANGUAGES C CXX)
+project(gcsf VERSION 1.16.0 LANGUAGES C CXX)
 
 # xsflib, a library for players and rippers of the PSF family, is the submodule externals/xsflib. Its
 # XsflibProject.cmake sets what a project built on it starts with: C++20, a release build by default, the static C
@@ -81,6 +82,7 @@ add_library(gcsf_rip STATIC
     src/rip/driver_pacman_vs_blob.h
     src/rip/driver_pikmin2_blob.h
     src/rip/driver_pikmin_blob.h
+    src/rip/driver_pokemon_box_blob.h
     src/rip/driver_super_mario_sunshine_blob.h
     src/rip/driver_twilight_princess_blob.h
     src/rip/driver_warioware_blob.h
@@ -104,6 +106,7 @@ add_library(gcsf_rip STATIC
     src/rip/profiles_musyx_game_drivers.cpp
     src/rip/profiles_n64.cpp
     src/rip/profiles_red.cpp
+    src/rip/profiles_syn.cpp
     src/rip/length_analyzer.cpp
     src/rip/red.cpp
     src/rip/rip.cpp
@@ -112,9 +115,11 @@ add_library(gcsf_rip STATIC
     src/rip/sound_list.cpp
     src/rip/streams.cpp
     src/rip/streams.h
+    src/rip/syn.cpp
 )
 target_link_libraries(gcsf_rip PUBLIC gcsf_player ntdlib::common ntdlib::musyx_catalogue ntdlib::disc_containers
-                                       ntdlib::jaudio ntdlib::musyx ntdlib::nspace_sdf ntdlib::red xsflib::rip)
+                                       ntdlib::jaudio ntdlib::musyx ntdlib::nspace_sdf ntdlib::red ntdlib::syn
+                                       xsflib::rip)
 target_compile_options(gcsf_rip PRIVATE ${GCSF_WARNINGS})
 
 add_executable(gcsfplay src/cli/gcsfplay.cpp)

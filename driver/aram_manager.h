@@ -2,9 +2,9 @@
 
 /*
  * The ARAM manager of a driver for a game on JSystem: four_swords.c, wind_waker.c, luigis_mansion.c,
- * super_mario_sunshine.c, jungle_beat.c, double_dash.c, pikmin2.c, pacman_vs.c and collectors_edition.c. A driver
- * includes this file after `driver_params`. Its Params hold `create_aram`, `aram_audio_size`, `aram_graph_size` and
- * `aram_priorities`.
+ * super_mario_sunshine.c, jungle_beat.c, double_dash.c, pikmin2.c, pacman_vs.c, collectors_edition.c and
+ * pokemon_box.c. A driver includes this file after `driver_params`. Its Params hold `create_aram`, `aram_audio_size`,
+ * `aram_graph_size` and `aram_priorities`.
  */
 
 #ifndef GCSF_DRIVER_ARAM_MANAGER_H

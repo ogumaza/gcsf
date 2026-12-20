@@ -21,6 +21,10 @@
 // The tool runs on xsflib's play-tool frame (xsflib/cli/play.h). This file holds GCSF's names, help and --info
 // summary.
 
+#include <string>
+#include <vector>
+
+#include "xsflib/cli/help.h"
 #include "xsflib/cli/play.h"
 
 #include "gcsf/player.h"
@@ -31,11 +35,11 @@ namespace
 {
 
 // The help's description of what the tool does.
-constexpr char kDescription[] =
-    "Renders each .minigcsf or .gcsf file to a WAV file next to it at 32,028 Hz, or 48,042 Hz for\n"
-    "a file that plays the drive's audio stream. The length and fade come from the file's tags.\n"
-    "Libraries (.gcsflib) are skipped because the .minigcsf files load them.\n"
-    "You can also drop files on the program.\n";
+const std::vector<std::string> kDescription = {
+    "Renders each .minigcsf or .gcsf file to a WAV file next to it at 32,028 Hz, or 48,042 Hz for a file that plays "
+    "the drive's audio stream. The length and fade come from the file's tags. Libraries (.gcsflib) are skipped: the "
+    ".minigcsf files load them.",
+    xsflib::cli::DropParagraph("gcsfplay", "gcsfplay")};
 
 } // namespace
 
@@ -45,8 +49,6 @@ int main(int argc, char** argv)
     tool.name = "gcsfplay";
     tool.version = GCSF_VERSION;
     tool.description = kDescription;
-    tool.output_option = "write FILE instead. Its extension selects WAV or FLAC (one input only)";
-    tool.info_option = "print the tags and the files that each input loads, without rendering";
     tool.library_extension = ".gcsflib";
     tool.mini_extension = ".minigcsf";
     tool.a_file = "a GCSF file";

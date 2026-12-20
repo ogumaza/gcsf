@@ -59,6 +59,9 @@ std::vector<Sound> SoundsFromCodeOrFiles(const disc::GameFiles& game, const Game
     case SoundLibrary::kHal:
         return HalEffects(game, profile);
 
+    case SoundLibrary::kSyn:
+        return SynSongs(game, profile);
+
     case SoundLibrary::kNintendo64:
         return N64Sounds(game, profile);
 

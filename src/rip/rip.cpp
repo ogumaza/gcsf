@@ -52,6 +52,7 @@
 #include "rip/driver_pacman_vs_blob.h"
 #include "rip/driver_pikmin2_blob.h"
 #include "rip/driver_pikmin_blob.h"
+#include "rip/driver_pokemon_box_blob.h"
 #include "rip/driver_super_mario_sunshine_blob.h"
 #include "rip/driver_twilight_princess_blob.h"
 #include "rip/driver_warioware_blob.h"
@@ -128,6 +129,9 @@ std::optional<DriverImage> ImageOf(Driver driver)
     case Driver::kColosseumBonus:
         return DriverImage{colosseum_bonus::kDriverBlob, colosseum_bonus::kDriverBase, colosseum_bonus::kDriverEntry,
                            colosseum_bonus::kDriverParams, /*wave_list=*/false};
+    case Driver::kPokemonBox:
+        return DriverImage{pokemon_box::kDriverBlob, pokemon_box::kDriverBase, pokemon_box::kDriverEntry,
+                           pokemon_box::kDriverParams, /*wave_list=*/false};
     case Driver::kMusyXUpload:
         return DriverImage{musyx_upload::kDriverBlob, musyx_upload::kDriverBase, musyx_upload::kDriverEntry,
                            musyx_upload::kDriverParams, /*wave_list=*/false};
@@ -595,6 +599,8 @@ std::optional<std::string> AddSoundFiles(ProgramBuilder& program, const disc::Ga
         return AddRedFiles(program, game, profile, sounds);
     case SoundLibrary::kHal:
         return AddHalFiles(program, game, profile);
+    case SoundLibrary::kSyn:
+        return AddSynFiles(program, game, profile);
     case SoundLibrary::kNintendo64:
         return AddN64Files(program, game, profile);
     case SoundLibrary::kJac:

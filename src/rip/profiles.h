@@ -68,4 +68,7 @@ extern const GameProfile kCrystalChroniclesUsa;
 // HAL Laboratory's sound library (profiles_hal.cpp)
 extern const GameProfile kColosseumBonusUsa;
 
+// the SDK's MIDI sequencer (profiles_syn.cpp)
+extern const GameProfile kPokemonBoxUsa;
+
 } // namespace gcsf::rip

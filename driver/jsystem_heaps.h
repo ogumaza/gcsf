@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 /*
- * The first heaps of a driver for a game on JSystem: double_dash.c, collectors_edition.c, four_swords.c and
- * pikmin2.c. A driver includes this file after `driver_params` and frames.h. Its Params contain `create_root_heap`,
- * `create_exp_heap`, `max_heaps` and `system_heap_size`.
+ * The first heaps of a driver for a game on JSystem: double_dash.c, collectors_edition.c, four_swords.c, pikmin2.c
+ * and pokemon_box.c. A driver includes this file after `driver_params` and frames.h. Its Params contain
+ * `create_root_heap`, `create_exp_heap`, `max_heaps` and `system_heap_size`.
  */
 
 #ifndef GCSF_DRIVER_JSYSTEM_HEAPS_H

@@ -83,6 +83,8 @@ std::optional<Timing> Measure(Player& player, const GameProfile& profile, const 
         return MeasureN64Sound(player, profile, id, limit);
     case SoundLibrary::kHal:
         return MeasureHalEffect(player);
+    case SoundLibrary::kSyn:
+        return MeasureSynSong(player, profile, limit);
     case SoundLibrary::kJAudio2:
     case SoundLibrary::kJAudio1:
     case SoundLibrary::kJac:

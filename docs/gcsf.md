@@ -6,8 +6,8 @@ DSP program of the game. The game plays the sound itself. The rip is therefore e
 
 A rip requires a driver profile for the game (see "Ripping"). Version 1 rips games whose sound library is JAudio, in
 either of its generations: JAudio1 or JAudio2. JAudio is the sound library of Nintendo EAD's JSystem. Version 1 also
-rips games on four other sound libraries: MusyX by Factor 5, the Red driver by Square, a port of the Nintendo 64 sound
-library by Nintendo, and the sound library of HAL Laboratory.
+rips games on five other sound libraries: MusyX by Factor 5, the Red driver by Square, a port of the Nintendo 64 sound
+library by Nintendo, the sound library of HAL Laboratory, and the MIDI sequencer and synthesizer of Nintendo's SDK.
 
 ## Files
 
@@ -468,6 +468,20 @@ highest volume, in the centre. The program plays all of its effects that way. Th
 interrupts. The sound library keeps a list of the effects that play. An effect leaves the list once its voices have
 stopped. Once a retrace, the driver checks the list. The driver leaves out the streamed music of the program, its
 graphics and its link to the Game Boy Advance.
+
+The driver for Pokémon Box: Ruby and Sapphire is `driver/pokemon_box.c`. The game plays Standard MIDI Files through the
+MIDI sequencer and synthesizer of the SDK on AX. Its code is C++ on JSystem. The driver sets up the video interface,
+then what JSystem's framework sets up first: the OS, the disc, the root heap and the system heap. Next come the ARAM
+manager, the main thread's JKRThread and the game's loader, a JKRTask thread that runs the game's loads. The game keeps
+its frame processes in a process manager inside a system object. The driver builds the system object with only the
+process manager. It runs the process manager's frame process once a retrace, as the game's main loop does, and leaves
+out the graphics and the scenes. The driver then creates the game's sound system. The sound system sets up AX, the
+synthesizer, the sequencer and the aux effects. Its load mounts the archive of MIDI files and wavetables (`se_ram.arc`)
+and the archive in ARAM (`se_aram.arc`). The driver waits until the load has finished, then creates the game's sound
+manager. The manager loads the samples of every song into ARAM, from `se_aram.arc` or from a file at the root of the
+disc. Once the samples of the song have loaded, the driver plays the song by its number in the song table, through the
+function that the game's scenes call. The sound manager runs from the AX callback. It removes a sequence once the
+sequence has stopped. The driver then clears the sound's handle.
 
 `driver/musyx.c` is the driver of Metroid Prime, Metroid Prime 2: Echoes, Paper Mario: The Thousand-Year Door, Tales of
 Symphonia, Star Fox Adventures, Star Wars Rogue Squadron II: Rogue Leader, Star Wars Rogue Squadron III: Rebel Strike,
@@ -1767,18 +1781,20 @@ keep the default preset. The game streams the music of its menu (`Audio/*.adp`) 
 files `<level>/CubeSPD.SPD` and `.SPT` contain samples that no code of the game names. The rips leave them
 out too.
 
-Geist streams the music of its cutscenes from each level's pack, `<level>/<level>.SDF_GC` (see ntdlib's
+Geist streams the sound of its cutscenes from each level's pack, `<level>/<level>.SDF_GC` (see ntdlib's
 `include/ntdlib/nspace/sdf_pack.h`). The level's script contains an SLT table, a chunk of type 0x18, that lists each
-stream's ID and its sectors in the pack (see ntdlib's `include/ntdlib/musyx/geist_levels.h`). An entry has an A stream,
-the music, and up to four R streams. The R streams move the level's objects. The 14 packs contain 144 A streams, of 119
-different contents: the channel headers and the DSP-ADPCM bytes. A rip contains each content once, at its first place in
-the order of the table of levels and then of the pack's sectors. `--list` names its other places. One stream has a name
-in main.dol, the name whose ID is the stream's: `01B_BossIntro`. Every other stream is named after the folder of its
-pack and its place in the pack from 00, for example `01A_X-00`. A stream plays if a level script plays or preloads one
-of its IDs (ntdlib's `ReadStreamCalls`), or if the game's code plays it. The code plays the two streams of the player's
-death. The streams that play follow the songs, and the four that nothing plays come last. The ripper plays those four
-through the same set-up. Every stream counts as music, and `--bgm` keeps it. A stream plays at the rate of its channel
-headers. Eight of the 144 A streams have 44,100 Hz, the others 32,000 Hz.
+stream's ID and its sectors in the pack (see ntdlib's `include/ntdlib/musyx/geist_levels.h`). An entry has an A stream
+and up to four R streams. The A stream contains the whole sound of the cutscene: the music, mixed with the scene's sound
+effects and, in some, dialogue. A rip can't separate them. The game plays no other sound while the stream plays. The R
+streams move the level's objects. The 14 packs contain 144 A streams, of 119 different contents: the channel headers and
+the DSP-ADPCM bytes. A rip contains each content once, at its first place in the order of the table of levels and then
+of the pack's sectors. `--list` names its other places. One stream has a name in main.dol, the name whose ID is the
+stream's: `01B_BossIntro`. Every other stream is named after the folder of its pack and its place in the pack from 00,
+for example `01A_X-00`. A stream plays if a level script plays or preloads one of its IDs (ntdlib's `ReadStreamCalls`),
+or if the game's code plays it. The code plays the two streams of the player's death. The streams that play follow the
+songs, and the four that nothing plays come last. The ripper plays those four through the same set-up. Every stream
+counts as music, and `--bgm` keeps it. A stream plays at the rate of its channel headers. Eight of the 144 A streams
+have 44,100 Hz, the others 32,000 Hz.
 
 A `.minigcsf` of a stream contains its level's pack as a `FILE` chunk, with zeros outside the bytes that the stream
 reads. The library contains no pack. The ripper plays each stream twice. The first play reads the pack from the disc,

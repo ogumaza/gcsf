@@ -206,6 +206,22 @@ std::optional<std::string> AddHalFiles(ProgramBuilder& program, const disc::Game
 // The length of a HAL effect that the driver has started (see HalEffect).
 std::optional<Timing> MeasureHalEffect(Player& player);
 
+// The SDK's MIDI sequencer (syn.cpp)
+
+// A game's songs with the SDK's MIDI sequencer, in the order of its song table (ntdlib's syn::Songs). A song's ID is
+// its number in the table. Its label is its MIDI file's name without the extension. Throws xsflib::FormatError if
+// main.dol isn't a DOL or ntdlib knows no song table for it.
+std::vector<Sound> SynSongs(const disc::GameFiles& game, const GameProfile& profile);
+
+// The sound files of a game with the SDK's MIDI sequencer: its two archives of sound files, then each file of samples
+// that its ARAM archive doesn't contain, from the disc's root (ntdlib's syn::Game). Returns the error, or nothing.
+std::optional<std::string> AddSynFiles(ProgramBuilder& program, const disc::GameFiles& game,
+                                       const GameProfile& profile);
+
+// The length of a song of the SDK's MIDI sequencer that the driver has started (see SynSong). The analysis runs up to
+// `limit` (SoundRules).
+std::optional<Timing> MeasureSynSong(Player& player, const GameProfile& profile, xsflib::rip::Limit limit);
+
 // The Nintendo 64's sound library (n64.cpp)
 
 // A game's sounds with the Nintendo 64's sound library: its pieces of music, then its effects if the profile has them.

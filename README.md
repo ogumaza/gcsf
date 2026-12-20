@@ -6,7 +6,8 @@ JAudio2. It also covers the songs that games play through MusyX, the sound libra
 17 MusyX games. Final Fantasy Crystal Chronicles plays its music and its sound effects through the Red driver by Square,
 and GCSF covers both. Animal Crossing and its Japanese releases play their sound through a port of Nintendo's sound
 library for the Nintendo 64. GCSF covers those as well. On the Pokémon Colosseum Bonus Disc, HAL Laboratory's sound
-library plays the sequenced sound effects, and GCSF rips those too.
+library plays the sequenced sound effects, and GCSF rips those too. Pokémon Box: Ruby and Sapphire plays Standard MIDI
+Files through the MIDI sequencer and synthesizer of Nintendo's SDK, and GCSF rips its songs.
 
 A GCSF rip contains the game's code. The player runs that code on an emulated GameCube: the OS, the sound library and
 the DSP program of the game. The game plays the sound itself. The mixing, filtering and resampling therefore match the
@@ -119,6 +120,11 @@ and its place in the bank, for example `se2-017`.
 Advance. That program is a disc image inside the disc. A rip names each effect as the list of names in the program does,
 for example `SFX_cancel`.
 
+### The SDK's MIDI sequencer
+
+**Pokémon Box: Ruby and Sapphire** (USA): the 13 songs. A rip names each song after its MIDI file, for example
+`title3_pb`. The game's sound effects are samples that no sequence plays, and GCSF leaves them out.
+
 ### MusyX games
 
 - **Mario Golf: Toadstool Tour** (USA): the 38 songs, 9 jingles and 737 sound effects.
@@ -196,13 +202,14 @@ for example `SFX_cancel`.
   names a song as the sound files of the game do, for example `1A_roam_meat`, and an effect too, for example
   `Can_Rolling`. Two song IDs of the game play the same song. A rip lists it once, as `NOTHING`. It makes no sound, and
   the ripper skips it. The ripper also skips three effects that MusyX refuses to start in a rip, such as `bridgetone`.
-  The game streams the sound of its cutscenes from each level's pack: music, with dialogue in some of them. A rip names
-  such a stream after the pack and its place in the pack, for example `01A_X-00`. One stream has a name in the game's
-  code, `01B_BossIntro`. Several levels contain the same stream. A rip contains it once, and `--list` names its other
-  places. Four streams that the game never plays come last. The menu plays its music from two ADP files through the
-  audio stream of the disc drive. A rip contains it twice: `menuIntro`, the intro and then the loop, and `menuLoop`, the
-  loop alone, as the game repeats it. The disc contains eight more song files that the game never plays, such as
-  `poptest`. GCSF leaves them out, and the samples in the `CubeSPD` files too.
+  The game streams the whole sound of each cutscene from the level's pack: the music, mixed with the scene's sound
+  effects and, in some, dialogue. A rip can't separate them. A rip names such a stream after the pack and its place in
+  the pack, for example `01A_X-00`. One stream has a name in the game's code, `01B_BossIntro`. Several levels contain
+  the same stream. A rip contains it once, and `--list` names its other places. Four streams that the game never plays
+  come last. The menu plays its music from two ADP files through the audio stream of the disc drive. A rip contains it
+  twice: `menuIntro`, the intro and then the loop, and `menuLoop`, the loop alone, as the game repeats it. The disc
+  contains eight more song files that the game never plays, such as `poptest`. GCSF leaves them out, and the samples in
+  the `CubeSPD` files too.
 
 ## Ripping a game
 
@@ -455,7 +462,8 @@ Princess, `driver_wind_waker_blob.h` for The Wind Waker, `driver_luigis_mansion_
 WarioWare, Inc.: Mega Party Game$!, `driver_pikmin2_blob.h` for Pikmin 2, `driver_pacman_vs_blob.h` for Pac-Man Vs.,
 `driver_collectors_edition_blob.h` for The Legend of Zelda: Collector's Edition, `driver_crystal_chronicles_blob.h` for
 Final Fantasy Crystal Chronicles, `driver_animal_crossing_blob.h` for Animal Crossing, Doubutsu no Mori+ and Doubutsu no
-Mori e+, `driver_colosseum_bonus_blob.h` for the Pokémon Colosseum Bonus Disc, `driver_musyx_blob.h` for Metroid Prime,
+Mori e+, `driver_colosseum_bonus_blob.h` for the Pokémon Colosseum Bonus Disc, `driver_pokemon_box_blob.h` for Pokémon Box:
+Ruby and Sapphire, `driver_musyx_blob.h` for Metroid Prime,
 Metroid Prime 2: Echoes, Paper Mario: The Thousand-Year Door, Tales of Symphonia, Star Fox Adventures, Rogue Leader,
 Rebel Strike, Pokémon Colosseum, Resident Evil Zero, Nintendo Puzzle Collection and the NDDEMO tech demo,
 `driver_musyx_song_controls_blob.h` for Resident Evil, `driver_musyx_upload_blob.h` for Pokémon Channel,

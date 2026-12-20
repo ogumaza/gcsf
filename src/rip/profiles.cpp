@@ -46,6 +46,7 @@ const std::vector<GameProfile>& KnownProfiles()
                                                       kDoubutsuNoMoriEPlusJpn,
                                                       kDoubutsuNoMoriEPlusJpnV0,
                                                       kColosseumBonusUsa,
+                                                      kPokemonBoxUsa,
                                                       kMetroidPrimeUsa,
                                                       kTalesOfSymphoniaUsa,
                                                       kStarFoxAdventuresUsa,
