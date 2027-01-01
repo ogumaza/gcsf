@@ -63,7 +63,7 @@ std::vector<jaudio::SoundEntry> PieceSounds(const std::vector<uint8_t>& sequence
         const auto file = std::find_if(files.begin(), files.end(), is_piece);
         if (file == files.end())
         {
-            throw xsflib::FormatError("the sequence archive lacks " + std::string(name));
+            throw xsflib::FormatError("the sequence archive has no " + std::string(name));
         }
 
         jaudio::SoundEntry sound;
@@ -200,7 +200,7 @@ std::vector<jaudio::SoundEntry> ListSounds(const GameProfile& profile, const std
             if (name == file_names.end())
             {
                 throw xsflib::FormatError(
-                    "the AAF archive's sound table names a sequence that the sequence archive lacks");
+                    "the AAF archive's sound table names a sequence that isn't in the sequence archive");
             }
 
             sound.name = name->second;

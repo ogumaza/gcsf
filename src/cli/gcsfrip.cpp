@@ -35,6 +35,7 @@
 #include <optional>
 #include <regex>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -46,7 +47,10 @@
 #include "xsflib/binary.h"
 #include "xsflib/byte_ranges.h"
 #include "xsflib/cli/length_analysis.h"
+#include "xsflib/cli/output.h"
 #include "xsflib/cli/rip.h"
+#include "xsflib/cli/step.h"
+#include "xsflib/cli/streams.h"
 #include "xsflib/files.h"
 #include "xsflib/psf/psf.h"
 #include "xsflib/rip/file_names.h"
@@ -59,6 +63,12 @@
 
 using namespace gcsf;
 namespace fs = std::filesystem;
+
+using xsflib::cli::Output;
+using xsflib::cli::Print;
+using xsflib::cli::Progress;
+using xsflib::cli::Step;
+using xsflib::cli::StepEnd;
 
 namespace
 {
@@ -155,7 +165,7 @@ std::string PrintableId(std::string_view id)
 void PrintSounds(const disc::GameFiles& game, const std::vector<rip::Sound>& sounds,
                  const std::vector<rip::UnplayedSequence>& unplayed)
 {
-    std::printf("%s (%s), driver profile found\n", game.Title().c_str(), PrintableId(game.GameId()).c_str());
+    Print(Output(), "%s (%s), driver profile found\n", game.Title().c_str(), PrintableId(game.GameId()).c_str());
     const std::vector<uint32_t> numbers = SoundNumbers(sounds);
     for (std::size_t i = 0; i < sounds.size(); i++)
     {
@@ -177,15 +187,15 @@ void PrintSounds(const disc::GameFiles& game, const std::vector<rip::Sound>& sou
                      (f + 1 == sounds[i].drive_files.size() ? ")" : "");
         }
 
-        std::printf("%04u  %08X  %-6s  %s%s\n", static_cast<unsigned>(numbers[i]), static_cast<unsigned>(sounds[i].id),
-                    kind, sounds[i].label.c_str(), notes.c_str());
+        Print(Output(), "%04u  %08X  %-6s  %s%s\n", static_cast<unsigned>(numbers[i]),
+              static_cast<unsigned>(sounds[i].id), kind, sounds[i].label.c_str(), notes.c_str());
     }
 
     const std::size_t first_unplayed = numbers.empty() ? 0 : numbers.back() + 1;
     for (std::size_t i = 0; i < unplayed.size(); i++)
     {
-        std::printf("%04zu  unplayed  music   %s (%s)\n", first_unplayed + i, unplayed[i].sound.name.c_str(),
-                    unplayed[i].file_name.c_str());
+        Print(Output(), "%04zu  unplayed  music   %s (%s)\n", first_unplayed + i, unplayed[i].sound.name.c_str(),
+              unplayed[i].file_name.c_str());
     }
 }
 
@@ -213,14 +223,14 @@ void FindWaveGroups(std::vector<Job>& jobs, const std::vector<uint8_t>& library,
 
         if (!groups)
         {
-            std::fprintf(stderr, "warning: the waves of %s can't be found; it plays without them\n", job.label.c_str());
+            Print(stderr, "warning: the waves of %s can't be found; it plays without them\n", job.label.c_str());
             return false;
         }
 
         if (group_count > groups->size())
         {
-            std::fprintf(stderr, "warning: %s plays waves from %zu groups; it loads the first %zu\n", job.label.c_str(),
-                         group_count, groups->size());
+            Print(stderr, "warning: %s plays waves from %zu groups; it loads the first %zu\n", job.label.c_str(),
+                  group_count, groups->size());
         }
 
         job.waves = std::move(*groups);
@@ -229,8 +239,7 @@ void FindWaveGroups(std::vector<Job>& jobs, const std::vector<uint8_t>& library,
     };
     xsflib::cli::AnalyzeLengths(jobs, threads, find,
                                 {.out_of_memory = "out of memory while finding the sounds' waves; try fewer --jobs",
-                                 .progress_every = 50,
-                                 .progress = "found the waves of"});
+                                 .step = "running the sounds"});
 }
 
 // The wave archives that hold the jobs' wave groups.
@@ -270,63 +279,64 @@ void DropMissingWaveArchives(const disc::GameFiles& game, const rip::GameProfile
             sounds += std::erase_if(job.waves, in_archive) ? 1 : 0;
         }
 
-        std::fprintf(stderr, "warning: can't read %s%s; %zu %s without its waves\n", profile.wave_folder, name.c_str(),
-                     sounds, sounds == 1 ? "sound plays" : "sounds play");
+        Print(stderr, "warning: can't read %s%s; %zu %s without its waves\n", profile.wave_folder, name.c_str(), sounds,
+              sounds == 1 ? "sound plays" : "sounds play");
     }
+}
+
+// The error for a game without a driver profile, and a note with the games that have one.
+std::string NoProfileText(const disc::GameFiles& game)
+{
+    std::string text = game.Title() + " (" + PrintableId(game.GameId()) +
+                       ") has no driver profile; game mode requires one\nnote: the games with a profile are ";
+    const char* separator = "";
+    for (const rip::GameProfile& known : rip::KnownProfiles())
+    {
+        text += separator + std::string(known.name) + " (" + PrintableId(known.game_id) + ")";
+        separator = ", ";
+    }
+
+    return text;
 }
 
 // Loads the game in `input`, opens the program of a TGC on its disc, and finds the game's driver profile. A profile can
-// rip a program from a TGC. The program then takes the disc's place. Returns the profile, or nullptr after an error
-// message.
-const rip::GameProfile* OpenGame(const std::string& input, disc::GameFiles& game)
+// rip a program from a TGC. The program then takes the disc's place. Throws std::runtime_error when the input isn't a
+// game or the game has no profile.
+const rip::GameProfile& OpenGame(const std::string& input, disc::GameFiles& game)
 {
-    if (auto err = disc::LoadGame(input, game, rip::kDiscOptions))
+    if (const auto error = disc::LoadGame(input, game, rip::kDiscOptions))
     {
-        std::fprintf(stderr, "error: %s: %s\n", input.c_str(), err->c_str());
-        return nullptr;
+        throw std::runtime_error(*error);
     }
 
-    if (auto err = rip::OpenProgram(game))
+    if (const auto error = rip::OpenProgram(game))
     {
-        std::fprintf(stderr, "error: %s: %s\n", input.c_str(), err->c_str());
-        return nullptr;
+        throw std::runtime_error(*error);
     }
 
-    const rip::GameProfile* profile = rip::FindProfile(game);
-    if (!profile)
+    const rip::GameProfile* const profile = rip::FindProfile(game);
+    if (profile == nullptr)
     {
-        std::fprintf(stderr,
-                     "error: %s (%s) has no driver profile. GCSF rips games in game mode. Game mode requires a "
-                     "profile for the game's code. Supported:",
-                     game.Title().c_str(), PrintableId(game.GameId()).c_str());
-        const char* separator = " ";
-        for (const rip::GameProfile& known : rip::KnownProfiles())
-        {
-            std::fprintf(stderr, "%s%s (%s)", separator, known.name, PrintableId(known.game_id).c_str());
-            separator = ", ";
-        }
-
-        std::fprintf(stderr, "\n");
+        throw std::runtime_error(NoProfileText(game));
     }
 
-    return profile;
+    return *profile;
 }
 
 // Makes `game` read its sound files as the rip plays them: a start-up archive from the archive that packs it, then
-// another release's sound files if --sound-files gives them. Returns false after an error message.
-bool OpenSoundFiles(disc::GameFiles& game, const rip::GameProfile& profile, const Options& o)
+// another release's sound files if --sound-files gives them. Throws std::runtime_error when --sound-files doesn't fit.
+void OpenSoundFiles(disc::GameFiles& game, const rip::GameProfile& profile, const Options& o)
 {
     rip::UnpackSoundArchive(game, profile);
     if (o.sound_files.empty())
     {
-        return true;
+        return;
     }
 
     // The sound files are found by the start-up archive's name.
     if (!rip::HasStartUpArchive(profile))
     {
-        std::fprintf(stderr, "error: --sound-files doesn't work with %s\n", profile.name);
-        return false;
+        throw std::runtime_error(std::string("--sound-files doesn't work with ") + profile.name);
     }
 
     std::string error;
@@ -334,13 +344,10 @@ bool OpenSoundFiles(disc::GameFiles& game, const rip::GameProfile& profile, cons
         rip::UseSoundFiles(game, profile, xsflib::rip::InputPath(o.sound_files), &error);
     if (!folder)
     {
-        std::fprintf(stderr, "error: --sound-files: %s\n", error.c_str());
-        return false;
+        throw std::runtime_error("--sound-files: " + error);
     }
 
-    std::fprintf(stderr, "note: the sound files come from %s\n", xsflib::Utf8(*folder).c_str());
-
-    return true;
+    Print(Progress(), "sound files: %s\n", xsflib::Utf8(*folder).c_str());
 }
 
 // The jobs of the sounds that --only and --bgm pick, then of the sequences that no sound plays. Those are music.
@@ -375,8 +382,8 @@ std::vector<Job> PickJobs(const std::vector<rip::Sound>& sounds, std::vector<rip
 
     if (streams)
     {
-        std::fprintf(stderr, "note: %zu %s left out: GCSF doesn't rip streams\n", streams,
-                     streams == 1 ? "stream" : "streams");
+        Print(stderr, "note: %zu %s left out: GCSF doesn't rip streams\n", streams,
+              streams == 1 ? "stream is" : "streams are");
     }
 
     const uint32_t first_unplayed = numbers.empty() ? 0 : numbers.back() + 1;
@@ -400,11 +407,10 @@ std::vector<Job> PickJobs(const std::vector<rip::Sound>& sounds, std::vector<rip
 
 // Builds the library. A game that loads its wave groups as its scenes require them (rip::FindsWaves) first gets the
 // start-up archive's wave systems. Each job then gets its wave groups, found with a library that holds no wave archive.
-// A library that depends on its sounds (see rip::BuildLibrary) holds only the data that the jobs' sounds read. Returns
-// nothing after an error message.
-std::optional<GameLibrary> BuildGameLibrary(const disc::GameFiles& game, const rip::GameProfile& profile,
-                                            const Options& o, const Tags& common,
-                                            const std::vector<uint8_t>& sound_archive, std::vector<Job>& jobs)
+// A library that depends on its sounds (see rip::BuildLibrary) holds only the data that the jobs' sounds read. Throws
+// std::runtime_error when it can't be built.
+GameLibrary BuildGameLibrary(const disc::GameFiles& game, const rip::GameProfile& profile, const Options& o,
+                             const Tags& common, const std::vector<uint8_t>& sound_archive, std::vector<Job>& jobs)
 {
     GameLibrary library;
     std::string error;
@@ -417,16 +423,19 @@ std::optional<GameLibrary> BuildGameLibrary(const disc::GameFiles& game, const r
         }
         catch (const xsflib::FormatError& e)
         {
-            std::fprintf(stderr, "error: %s: %s\n", profile.sound_archive, e.what());
-            return std::nullopt;
+            throw std::runtime_error(std::string(profile.sound_archive) + ": " + e.what());
         }
 
         const std::vector<std::string> kNone;
-        const std::optional<std::vector<uint8_t>> bare = rip::BuildLibrary(game, profile, common, &error, &kNone);
+        std::optional<std::vector<uint8_t>> bare;
+        {
+            const Step step("building the library", StepEnd::kNone);
+            bare = rip::BuildLibrary(game, profile, common, &error, &kNone);
+        }
+
         if (!bare)
         {
-            std::fprintf(stderr, "error: %s\n", error.c_str());
-            return std::nullopt;
+            throw std::runtime_error(error);
         }
 
         FindWaveGroups(jobs, *bare, profile, library.systems, o.jobs);
@@ -446,12 +455,12 @@ std::optional<GameLibrary> BuildGameLibrary(const disc::GameFiles& game, const r
         sounds.push_back(job.sound_id);
     }
 
+    const Step step("building the library");
     std::optional<std::vector<uint8_t>> bytes =
         rip::BuildLibrary(game, profile, common, &error, wave_archives ? &*wave_archives : nullptr, &sounds);
     if (!bytes)
     {
-        std::fprintf(stderr, "error: %s\n", error.c_str());
-        return std::nullopt;
+        throw std::runtime_error(error);
     }
 
     library.bytes = std::move(*bytes);
@@ -459,36 +468,31 @@ std::optional<GameLibrary> BuildGameLibrary(const disc::GameFiles& game, const r
     return library;
 }
 
-// Reads the packs of the jobs' streams and the ADP files of their drive streams. Returns nothing after an error
-// message.
-std::optional<Packs> ReadPacks(const disc::GameFiles& game, const std::vector<Job>& jobs)
+// Reads the packs of the jobs' streams and the ADP files of their drive streams. Throws xsflib::FormatError when one
+// can't be read.
+Packs ReadPacks(const disc::GameFiles& game, const std::vector<Job>& jobs)
 {
-    Packs packs;
+    std::set<std::string> paths;
     for (const Job& job : jobs)
     {
-        std::vector<std::string> paths = job.drive_files;
+        paths.insert(job.drive_files.begin(), job.drive_files.end());
         if (job.stream)
         {
-            paths.push_back(job.stream->pack);
+            paths.insert(job.stream->pack);
         }
+    }
 
-        for (const std::string& path : paths)
-        {
-            if (packs.contains(path))
-            {
-                continue;
-            }
+    if (paths.empty())
+    {
+        return {};
+    }
 
-            try
-            {
-                packs[path] = disc::ReadGameFile(game, path);
-            }
-            catch (const xsflib::FormatError& e)
-            {
-                std::fprintf(stderr, "error: %s\n", e.what());
-                return std::nullopt;
-            }
-        }
+    Packs packs;
+    Step step("reading the streams", paths.size());
+    for (const std::string& path : paths)
+    {
+        packs[path] = disc::ReadGameFile(game, path);
+        step.Advance();
     }
 
     return packs;
@@ -519,14 +523,26 @@ FileChunk StreamPack(const Job& job, const Packs& packs)
 bool TrimStreamPacks(std::vector<Job>& jobs, const GameLibrary& library, const rip::GameProfile& profile,
                      const Packs& packs, unsigned threads)
 {
+    // The step counts the streams alone.
+    std::vector<std::size_t> places;
+    std::vector<Job> streams;
+    for (std::size_t i = 0; i < jobs.size(); i++)
+    {
+        if (jobs[i].stream)
+        {
+            places.push_back(i);
+            streams.push_back(std::move(jobs[i]));
+        }
+    }
+
+    if (streams.empty())
+    {
+        return true;
+    }
+
     const rip::LengthAnalyzer analyzer(library.bytes, profile);
     const auto trim = [&](Job& job)
     {
-        if (!job.stream)
-        {
-            return false;
-        }
-
         const std::vector<uint8_t>& pack = packs.at(job.stream->pack);
         xsflib::ByteRanges reads;
         if (!analyzer.AnalyzeStream(job.sound_id, FileChunk{job.stream->pack, pack}, reads, &job.stop))
@@ -554,17 +570,18 @@ bool TrimStreamPacks(std::vector<Job>& jobs, const GameLibrary& library, const r
 
         return false;
     };
-    xsflib::cli::AnalyzeLengths(jobs, threads, trim,
-                                {.out_of_memory = "out of memory while playing the streams; try fewer --jobs",
-                                 .progress_every = 10,
-                                 .progress = "played"});
+    xsflib::cli::AnalyzeLengths(
+        streams, threads, trim,
+        {.out_of_memory = "out of memory while playing the streams; try fewer --jobs", .step = "running the streams"});
 
     bool ok = true;
-    for (const Job& job : jobs)
+    for (std::size_t i = 0; i < streams.size(); i++)
     {
+        Job& job = jobs[places[i]];
+        job = std::move(streams[i]);
         if (!job.stream_error.empty())
         {
-            std::fprintf(stderr, "error: %s: %s\n", job.label.c_str(), job.stream_error.c_str());
+            Print(stderr, "error: %s: %s\n", job.label.c_str(), job.stream_error.c_str());
             ok = false;
         }
     }
@@ -573,7 +590,7 @@ bool TrimStreamPacks(std::vector<Job>& jobs, const GameLibrary& library, const r
 }
 
 // Analyses the length of each job's sound, then takes the sounds that never make a sound out of the jobs. Each sound
-// plays in game mode. The sounds whose wave search took longest start first. The progress line comes every 50 sounds.
+// plays in game mode. The sounds whose wave search took longest start first.
 // For a game whose wave groups were found, the analysis also checks that the sound's groups hold every wave that its
 // notes looked up. A wave that no group holds doesn't count. The game has no samples for it either. Returns the number
 // of sounds taken out.
@@ -604,14 +621,12 @@ std::size_t MeasureJobs(std::vector<Job>& jobs, const GameLibrary& library, cons
                              job.music ? xsflib::rip::Limit::kLong : xsflib::rip::Limit::kDefault);
         if (const std::size_t outside = jaudio::MissingWaves(library.systems, job.waves, played))
         {
-            std::fprintf(stderr, "warning: %s looked up %zu waves outside its wave groups\n", job.label.c_str(),
-                         outside);
+            Print(stderr, "warning: %s looked up %zu waves outside its wave groups\n", job.label.c_str(), outside);
         }
 
         return true;
     };
-    xsflib::cli::AnalysisSettings settings = {.out_of_memory = "out of memory during length analysis; try fewer --jobs",
-                                              .progress_every = 50};
+    xsflib::cli::AnalysisSettings settings;
     for (const Job& job : jobs)
     {
         settings.costs.push_back(job.search_seconds);
@@ -630,12 +645,12 @@ std::size_t MeasureJobs(std::vector<Job>& jobs, const GameLibrary& library, cons
 
         if (job.stop.refused)
         {
-            std::fprintf(stderr, "skipped %s: the sound library refuses to start it\n", job.label.c_str());
+            Print(Progress(), "skipped %s: the sound library refuses to start it\n", job.label.c_str());
         }
         else
         {
-            std::fprintf(stderr, "skipped %s: the game's code stops before it makes a sound (%s)\n", job.label.c_str(),
-                         job.stop.error.c_str());
+            Print(Progress(), "skipped %s: the game's code stops before it makes a sound (%s)\n", job.label.c_str(),
+                  job.stop.error.c_str());
         }
 
         return true;
@@ -657,7 +672,7 @@ int WriteRip(const std::string& input, const Options& o, xsflib::cli::FileNameRe
     fs::create_directories(out_dir, ec);
     if (ec)
     {
-        std::fprintf(stderr, "error: can't write %s\n", xsflib::Utf8(out_dir).c_str());
+        Print(stderr, "error: can't write %s\n", xsflib::Utf8(out_dir).c_str());
         return 1;
     }
 
@@ -724,24 +739,23 @@ int WriteRip(const std::string& input, const Options& o, xsflib::cli::FileNameRe
 // Returns 0, or an exit code on an error.
 int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRegistries& registries)
 {
+    // The step ends before the lines that follow it, such as the error of an exception.
+    std::optional<Step> reading(std::in_place, "reading " + xsflib::Utf8(xsflib::rip::InputPath(input).filename()));
     disc::GameFiles game;
-    const rip::GameProfile* profile = OpenGame(input, game);
-    if (!profile || !OpenSoundFiles(game, *profile, o))
-    {
-        return 1;
-    }
-
+    const rip::GameProfile& profile = OpenGame(input, game);
+    OpenSoundFiles(game, profile, o);
     std::string error;
-    std::optional<rip::GameSounds> listed = rip::ListGameSounds(game, *profile, &error);
+    std::optional<rip::GameSounds> listed = rip::ListGameSounds(game, profile, &error);
     if (!listed)
     {
-        std::fprintf(stderr, "error: %s\n", error.c_str());
-        return 1;
+        throw std::runtime_error(error);
     }
+
+    reading.reset();
 
     for (const std::string& warning : listed->warnings)
     {
-        std::fprintf(stderr, "warning: %s\n", warning.c_str());
+        Print(stderr, "warning: %s\n", warning.c_str());
     }
 
     if (o.list)
@@ -750,19 +764,15 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         return 0;
     }
 
-    std::vector<Job> jobs = PickJobs(listed->sounds, listed->unplayed, *profile, o);
+    std::vector<Job> jobs = PickJobs(listed->sounds, listed->unplayed, profile, o);
     if (jobs.empty())
     {
         if (o.only_text.empty())
         {
-            std::fputs(o.bgm ? "error: no music found (--bgm)\n" : "error: no sounds found\n", stderr);
-        }
-        else
-        {
-            std::fprintf(stderr, "error: no %s matches '%s'\n", o.bgm ? "music" : "sound", o.only_text.c_str());
+            throw std::runtime_error(o.bgm ? "no music found (--bgm)" : "no sounds found");
         }
 
-        return 1;
+        throw std::runtime_error("no " + std::string(o.bgm ? "music" : "sound") + " matches '" + o.only_text + "'");
     }
 
     // The game tag: --game, or else the title in the disc header, or else the input's name.
@@ -773,16 +783,12 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
     }
 
     const Tags common = xsflib::cli::RipTags(o, game_name, "gcsf", "game");
-    std::optional<GameLibrary> library = BuildGameLibrary(game, *profile, o, common, listed->sound_archive, jobs);
-    if (!library)
-    {
-        return 1;
-    }
+    GameLibrary library = BuildGameLibrary(game, profile, o, common, listed->sound_archive, jobs);
 
     // A stream's .minigcsf contains the bytes of its pack that the game reads. The plays that find them give the
     // streams' timings too.
-    const std::optional<Packs> packs = ReadPacks(game, jobs);
-    if (!packs || !TrimStreamPacks(jobs, *library, *profile, *packs, o.jobs))
+    const Packs packs = ReadPacks(game, jobs);
+    if (!TrimStreamPacks(jobs, library, profile, packs, o.jobs))
     {
         return 1;
     }
@@ -795,25 +801,20 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         }
     }
 
-    const std::size_t silent = o.lengths ? MeasureJobs(jobs, *library, *profile, *packs, o.jobs) : 0;
+    const std::size_t silent = o.lengths ? MeasureJobs(jobs, library, profile, packs, o.jobs) : 0;
     if (jobs.empty())
     {
-        std::fprintf(stderr, "error: none of the selected sounds makes a sound\n");
-        return 1;
+        throw std::runtime_error("none of the selected sounds makes a sound");
     }
 
     // A library with zeros in place of what its sounds don't read (rip::TrimsLibrary) is built again without the
     // sounds that make no sound.
-    if (silent && rip::TrimsLibrary(*profile))
+    if (silent && rip::TrimsLibrary(profile))
     {
-        library = BuildGameLibrary(game, *profile, o, common, listed->sound_archive, jobs);
-        if (!library)
-        {
-            return 1;
-        }
+        library = BuildGameLibrary(game, profile, o, common, listed->sound_archive, jobs);
     }
 
-    return WriteRip(input, o, registries, game, *profile, library->bytes, jobs, common, silent, *packs);
+    return WriteRip(input, o, registries, game, profile, library.bytes, jobs, common, silent, packs);
 }
 
 } // namespace
@@ -857,5 +858,5 @@ int main(int argc, char** argv)
     };
     tool.rip_input = RipInput;
 
-    return xsflib::cli::RunRipTool(tool, argc, argv);
+    return xsflib::cli::RunRipTool(tool, argc, argv, {.status_line = true});
 }

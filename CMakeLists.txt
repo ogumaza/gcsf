@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.20)
 include(externals/xsflib/cmake/XsflibDeploymentTarget.cmake OPTIONAL)
 # Shared version for gcsfrip, gcsfplay, the foobar2000 component, the XMPlay plugin, Windows file properties and macOS
 # bundles (xsflib_add_version below). For a release, update it here and add notes in docs/release-notes/.
-project(gcsf VERSION 1.16.0 LANGUAGES C CXX)
+project(gcsf VERSION 1.17.0 LANGUAGES C CXX)
 
 # xsflib, a library for players and rippers of the PSF family, is the submodule externals/xsflib. Its
 # XsflibProject.cmake sets what a project built on it starts with: C++20, a release build by default, the static C
@@ -172,6 +172,9 @@ if (GCSF_TESTS)
     xsflib_add_project_test(gcsf musyx gcsf_rip)
     xsflib_add_project_test(gcsf sound_files gcsf_rip ntdlib::testing)
     xsflib_add_project_test(gcsf unplayed gcsf_rip ntdlib::testing)
+
+    # A line of a tool never lands in the middle of its status line.
+    xsflib_add_print_check(src)
 
     # The tools report the version they were built as.
     xsflib_add_version_test(gcsfrip VERSION ${gcsf_VERSION} NAME version_gcsfrip)

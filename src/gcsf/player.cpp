@@ -132,7 +132,7 @@ bool Player::StartSource()
     // The set's memory and the ports that its tag sets, then the boot.
     if (!ntdlib::flipper::LoadMemChunks(system_->Memory(), set_.memory))
     {
-        return Fail("a MEM chunk lies outside the GameCube's main memory");
+        return Fail("a MEM chunk is outside the GameCube's main memory");
     }
 
     SetPorts(system_->Memory(), set_.tags);

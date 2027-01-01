@@ -287,7 +287,7 @@ disc::GameFiles ReadTgc(std::shared_ptr<const std::vector<uint8_t>> tgc, const s
         const uint32_t size = fst.U32(i * 12 + 8);
         if (offset < table_files || uint64_t{offset} - table_files + files + size > tgc->size())
         {
-            throw xsflib::FormatError(path + " lies outside the TGC");
+            throw xsflib::FormatError(path + " is outside the TGC");
         }
 
         places[path] = {offset - table_files + files, size};

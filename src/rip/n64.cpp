@@ -123,7 +123,7 @@ N64TableSequence N64Sequence(const ntdlib::Dol& dol, const GameProfile& profile,
         number = offset;
     }
 
-    throw xsflib::FormatError("main.dol's table of sequences lacks sequence " + std::to_string(number));
+    throw xsflib::FormatError("main.dol's table of sequences has no sequence " + std::to_string(number));
 }
 
 // A game's pieces of music with the Nintendo 64's sound library, by the game's numbers for them (see N64Sounds). A
@@ -190,7 +190,7 @@ std::vector<Sound> N64Effects(const disc::GameFiles& game, const ntdlib::Dol& do
     const uint64_t size = effects.size;
     if (offset + size > rom.size() || profile.n64_effect_banks + 2 > size)
     {
-        throw xsflib::FormatError("the effects sequence lies outside the sound data");
+        throw xsflib::FormatError("the effects sequence is outside the sound data");
     }
 
     const std::span<const uint8_t> sequence(rom.data() + offset, size);

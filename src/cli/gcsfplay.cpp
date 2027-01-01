@@ -54,5 +54,5 @@ int main(int argc, char** argv)
     tool.a_file = "a GCSF file";
     tool.describe_set = xsflib::cli::DescribeLoadedChunks<Player>;
 
-    return xsflib::cli::RunPlayTool(tool, argc, argv);
+    return xsflib::cli::RunPlayTool(tool, argc, argv, {.status_line = true});
 }
